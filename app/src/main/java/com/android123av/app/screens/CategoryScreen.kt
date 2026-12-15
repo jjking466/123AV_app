@@ -1,6 +1,7 @@
 package com.android123av.app.screens
 
 import android.util.Log
+import androidx.compose.ui.graphics.Color
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -319,6 +320,7 @@ fun CategoryScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         modifier = Modifier.nestedScroll(nestedScrollConnection),
         topBar = {
             Surface(

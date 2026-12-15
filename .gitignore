@@ -14,3 +14,7 @@
 .cxx
 local.properties
 app/keystore.properties
+
+# 图标 PNG 由 ci/icon/*.b64 在构建前解码生成（见 build-apk.yml）
+app/src/main/res/drawable-nodpi/app_logo.png
+app/src/main/res/mipmap-*/ic_launcher_foreground.png

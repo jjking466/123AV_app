@@ -25,6 +25,7 @@ import com.android123av.app.models.Video
 import com.android123av.app.models.Actress
 import com.android123av.app.models.Series
 import com.android123av.app.utils.HapticUtils
+import com.android123av.app.ui.glassCard
 
 @Composable
 fun VideoItem(
@@ -37,6 +38,7 @@ fun VideoItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .glassCard()
             .clickable {
                 HapticUtils.vibrateClick(context)
                 onClick()
@@ -49,7 +51,7 @@ fun VideoItem(
             ),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = Color.Transparent
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -138,6 +140,7 @@ fun ActressCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .glassCard()
             .clickable {
                 HapticUtils.vibrateClick(context)
                 onClick()
@@ -150,7 +153,7 @@ fun ActressCard(
             ),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = Color.Transparent
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -222,13 +225,14 @@ fun VideoCardGridItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .glassCard()
             .clickable {
                 HapticUtils.vibrateClick(context)
                 onClick()
             },
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = Color.Transparent
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -285,10 +289,10 @@ fun ShimmerVideoCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().glassCard(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = Color.Transparent
         )
     ) {
         Column {
@@ -346,13 +350,14 @@ fun SeriesCard(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
+                .glassCard()
                 .clickable {
                     HapticUtils.vibrateClick(context)
                     onClick()
                 },
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                containerColor = Color.Transparent
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {

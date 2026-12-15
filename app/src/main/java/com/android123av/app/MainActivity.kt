@@ -23,6 +23,8 @@ import com.android123av.app.network.initializeNetworkService
 import com.android123av.app.state.SearchHistoryManager
 import com.android123av.app.state.rememberAppState
 import com.android123av.app.ui.theme.MyApplicationTheme
+import com.android123av.app.ui.GlassBackground
+import androidx.compose.ui.graphics.Color
 import com.android123av.app.utils.ActivityUtils
 import java.io.File
 
@@ -76,6 +78,11 @@ class MainActivity : ComponentActivity() {
 @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
 @Composable
 fun MyApplicationApp() {
+    var showSplash by remember { mutableStateOf(true) }
+    if (showSplash) {
+        SplashScreen(onFinished = { showSplash = false })
+        return
+    }
     val appState = rememberAppState()
     val userState = rememberUserState()
 
@@ -83,6 +90,7 @@ fun MyApplicationApp() {
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
         bottomBar = {
             AppNavigationBar(
                 currentDestination = appState.currentDestination.value,

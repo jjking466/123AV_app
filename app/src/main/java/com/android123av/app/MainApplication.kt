@@ -8,6 +8,7 @@ import com.android123av.app.network.ImprovedVideoUrlFetcher
 import com.android123av.app.network.syncCookiesForCurrentSite
 import com.android123av.app.network.SiteManager
 import com.android123av.app.cache.VideoSessionCache
+import com.android123av.app.state.UserStateManager
 import com.android123av.app.network.clearVideoUrlCache
 
 class MainApplication : Application() {
@@ -16,6 +17,8 @@ class MainApplication : Application() {
         // 初始化站点与网络
         SiteManager.initialize(applicationContext)
         initializeNetworkService(applicationContext)
+        // 离线账号 + 本地收藏（纯本地，不联网）
+        UserStateManager.initialize(applicationContext)
 
         // 在主线程稍后执行：预热 WebView 并同步 cookies
         Handler(Looper.getMainLooper()).post {

@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import com.android123av.app.ui.glassCapsule
 
 private object CategoryTabsDefaults {
     val ChipCornerRadius = 20.dp
@@ -82,21 +84,9 @@ private fun CategoryChip(
     onClick: () -> Unit,
     onDoubleTapToTop: () -> Unit = {}
 ) {
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        animationSpec = tween(CategoryTabsDefaults.AnimationDuration)
-    )
-
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue = if (isSelected) Color.White
+            else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(CategoryTabsDefaults.AnimationDuration)
     )
 
@@ -107,6 +97,7 @@ private fun CategoryChip(
 
     Surface(
         modifier = Modifier
+            .glassCapsule(selected = isSelected)
             .clip(chipShape)
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -121,7 +112,7 @@ private fun CategoryChip(
                 )
             },
         shape = chipShape,
-        color = backgroundColor
+        color = Color.Transparent
     ) {
         Row(
             modifier = Modifier.padding(

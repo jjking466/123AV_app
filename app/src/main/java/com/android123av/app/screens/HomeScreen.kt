@@ -241,6 +241,7 @@ fun HomeScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 title = {
@@ -312,7 +313,7 @@ fun HomeScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
                 )
             )
         }
@@ -745,7 +746,19 @@ private fun SortOptionsBar(
                                 modifier = Modifier.size(18.dp)
                             )
                         },
-                        modifier = Modifier.height(36.dp)
+                        modifier = Modifier.height(36.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.White.copy(alpha = 0.45f),
+                            selectedContainerColor = Color(0xFFE85A83).copy(alpha = 0.92f),
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = Color.White.copy(alpha = 0.6f),
+                            selectedBorderColor = Color.White.copy(alpha = 0.8f)
+                        )
                     )
                 }
             }
@@ -827,7 +840,7 @@ private fun SearchDialog(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                         ),
                         elevation = CardDefaults.cardElevation(
                             defaultElevation = 2.dp,

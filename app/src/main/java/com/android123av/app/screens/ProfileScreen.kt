@@ -1,6 +1,7 @@
 package com.android123av.app.screens
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.net.Uri
@@ -29,8 +30,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.android123av.app.network.editUserProfile
 import com.android123av.app.state.UserStateManager
+import com.android123av.app.ui.glassCard
+import com.android123av.app.ui.GlassButton
 import kotlinx.coroutines.launch
 
 @Composable
@@ -44,9 +46,10 @@ fun ProfileHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp)
+            .glassCard()
             .clickable { onHeaderClick() },
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         shape = MaterialTheme.shapes.large
@@ -79,11 +82,19 @@ fun ProfileHeader(
                     
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isLoggedIn) userName ?: "未知用户" else "点击登录",
+                            text = if (isLoggedIn) userName ?: "未知用户" else "登录 / 注册离线账号",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (isLoggedIn) {
+                            Text(
+                                text = "离线账号 · 收藏保存在本机",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
                         if (isLoggedIn && !userEmail.isNullOrEmpty()) {
                             Text(
                                 text = userEmail,
@@ -99,7 +110,7 @@ fun ProfileHeader(
                                 shape = MaterialTheme.shapes.small
                             ) {
                                 Text(
-                                    text = "登录后享受更多功能",
+                                    text = "离线账号，数据仅保存在本机",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -136,9 +147,10 @@ fun MenuItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .glassCard()
             .clickable { onClick() },
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -208,19 +220,18 @@ fun ProfileScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
     var showOptionsDialog by remember { mutableStateOf(false) }
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
-    var showEditProfileDialog by remember { mutableStateOf(false) }
     
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("我的") },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = Color.Transparent,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = Color.Transparent
     ) { paddingValues ->
         Column(
             modifier = Modifier
@@ -318,6 +329,14 @@ fun ProfileScreen(
                     onClick = { showAboutDialog = true }
                 )
                 
+                if (isLoggedIn) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    GlassButton(
+                        text = "退出登录",
+                        onClick = { showLogoutConfirmDialog = true },
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
@@ -330,10 +349,6 @@ fun ProfileScreen(
     if (showOptionsDialog) {
         ProfileOptionsDialog(
             onDismiss = { showOptionsDialog = false },
-            onEditProfile = {
-                showOptionsDialog = false
-                showEditProfileDialog = true
-            },
             onLogout = {
                 showOptionsDialog = false
                 showLogoutConfirmDialog = true
@@ -351,12 +366,6 @@ fun ProfileScreen(
         )
     }
 
-    if (showEditProfileDialog) {
-        EditProfileDialog(
-            onDismiss = { showEditProfileDialog = false },
-            onSuccess = { }
-        )
-    }
 }
 
 @Composable
@@ -468,7 +477,6 @@ fun LogoutConfirmDialog(
 @Composable
 fun ProfileOptionsDialog(
     onDismiss: () -> Unit,
-    onEditProfile: () -> Unit,
     onLogout: () -> Unit
 ) {
     var action by remember { mutableStateOf<String?>(null) }
@@ -484,43 +492,15 @@ fun ProfileOptionsDialog(
         text = {
             Column {
                 Spacer(modifier = Modifier.height(8.dp))
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { action = "edit" },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text(
-                            text = "编辑资料",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                }
-                
-                Spacer(modifier = Modifier.height(8.dp))
+                Text("离线账号，数据仅保存在本机", style = MaterialTheme.typography.bodyMedium)
+                Spacer(modifier = Modifier.height(12.dp))
                 
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { action = "logout" },
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
@@ -552,193 +532,7 @@ fun ProfileOptionsDialog(
     
     LaunchedEffect(action) {
         when (action) {
-            "edit" -> onEditProfile()
             "logout" -> onLogout()
-        }
-    }
-}
-
-@Composable
-fun EditProfileDialog(
-    onDismiss: () -> Unit,
-    onSuccess: () -> Unit
-) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-
-    var username by remember { mutableStateOf(UserStateManager.userName) }
-    var email by remember { mutableStateOf(UserStateManager.userEmail) }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var showPasswordField by remember { mutableStateOf(false) }
-
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var successMessage by remember { mutableStateOf<String?>(null) }
-
-    Dialog(
-        onDismissRequest = { if (!isLoading) onDismiss() },
-        properties = DialogProperties(dismissOnBackPress = !isLoading, dismissOnClickOutside = !isLoading)
-    ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = MaterialTheme.shapes.large
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
-            ) {
-                Text(
-                    text = "编辑资料",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { if (it.length <= 20) username = it },
-                    label = { Text("用户名") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    enabled = !isLoading
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { if (it.length <= 30) email = it },
-                    label = { Text("电子邮箱") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    enabled = !isLoading
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                TextButton(
-                    onClick = { showPasswordField = !showPasswordField },
-                    enabled = !isLoading
-                ) {
-                    Icon(
-                        imageVector = if (showPasswordField) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("修改密码")
-                }
-
-                if (showPasswordField) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { if (it.length <= 30) password = it },
-                        label = { Text("新密码") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        enabled = !isLoading
-                    )
-                    
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { if (it.length <= 30) confirmPassword = it },
-                        label = { Text("再次输入新密码") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        enabled = !isLoading
-                    )
-                }
-
-                errorMessage?.let {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = it,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                successMessage?.let {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = it,
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Button(
-                    onClick = {
-                        if (username.isBlank() || email.isBlank()) {
-                            errorMessage = "用户名和邮箱不能为空"
-                            return@Button
-                        }
-                        if (showPasswordField) {
-                            if (password.isBlank()) {
-                                errorMessage = "请输入新密码"
-                                return@Button
-                            }
-                            if (password != confirmPassword) {
-                                errorMessage = "两次输入的密码不一致"
-                                return@Button
-                            }
-                        }
-                        isLoading = true
-                        errorMessage = null
-                        successMessage = null
-                        coroutineScope.launch {
-                            val response = editUserProfile(username, email)
-                            isLoading = false
-                            if (response.status == 200 && response.result == true) {
-                                UserStateManager.userName = username
-                                UserStateManager.userEmail = email
-                                successMessage = "修改成功"
-                                kotlinx.coroutines.delay(1000)
-                                onSuccess()
-                                onDismiss()
-                            } else {
-                                errorMessage = response.messages?.all?.firstOrNull() ?: "修改失败"
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isLoading && username.isNotBlank() && email.isNotBlank() && (!showPasswordField || (password.isNotBlank() && password == confirmPassword))
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text("确认修改")
-                }
-
-                if (!isLoading) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("取消")
-                    }
-                }
-            }
         }
     }
 }

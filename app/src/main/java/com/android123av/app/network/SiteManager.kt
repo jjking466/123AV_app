@@ -2,7 +2,6 @@ package com.android123av.app.network
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.android123av.app.state.UserStateManager
 import com.android123av.app.constants.AppConstants
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,7 +78,7 @@ object SiteManager {
         _selectedSite.value = site
 
         if (previousSite.id != site.id) {
-            UserStateManager.onLogout()
+            // 离线账号与站点无关，切站不登出
             siteChangeListener?.invoke(site)
         }
     }

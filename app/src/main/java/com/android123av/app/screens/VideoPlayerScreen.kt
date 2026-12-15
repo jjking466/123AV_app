@@ -63,8 +63,7 @@ import com.android123av.app.network.getStreamReferer
 import com.android123av.app.network.USER_AGENT
 import com.android123av.app.network.fetchVideoDetails
 import com.android123av.app.network.fetchAllVideoParts
-import com.android123av.app.network.fetchFavouriteStatus
-import com.android123av.app.network.toggleFavourite
+import com.android123av.app.state.LocalFavoritesManager
 import com.android123av.app.network.improvedFetchVideoUrl
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -72,7 +71,14 @@ import androidx.compose.foundation.layout.FlowRow
 import kotlinx.coroutines.delay
 import android.content.pm.ActivityInfo
 import android.net.Uri
-import android.view.WindowInsetsController
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import coil.compose.AsyncImage
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.layout.ContentScale
+import com.android123av.app.ui.glassCard
+import com.android123av.app.ui.GlassColors
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -210,52 +216,32 @@ fun VideoPlayerScreen(
     val videoTitle = cachedTitle ?: video?.title ?: ""
     
     fun setSystemUIVisibility(isFullscreen: Boolean) {
+        // 全屏自动沉浸：隐藏状态栏/导航栏，滑动边缘临时唤出；退出恢复
         window?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, !isFullscreen)
+            val controller = WindowInsetsControllerCompat(win, win.decorView)
             if (isFullscreen) {
-                @Suppress("DEPRECATION")
-                win.setDecorFitsSystemWindows(false)
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    win.insetsController?.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                    win.insetsController?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                } else {
-                    @Suppress("DEPRECATION")
-                    win.decorView.systemUiVisibility = (
-                        View.SYSTEM_UI_FLAG_FULLSCREEN or
-                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    )
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    win.attributes = win.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
                 }
             } else {
-                @Suppress("DEPRECATION")
-                win.setDecorFitsSystemWindows(true)
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    win.insetsController?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                } else {
-                    @Suppress("DEPRECATION")
-                    win.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-                }
+                controller.show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
 
     fun hideSystemBars() {
         window?.let { win ->
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                win.insetsController?.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-            } else {
-                @Suppress("DEPRECATION")
-                win.decorView.systemUiVisibility = (
-                    View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                )
-            }
+            val controller = WindowInsetsControllerCompat(win, win.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -455,7 +441,7 @@ fun VideoPlayerScreen(
             val favouriteStatusDeferred = async {
                 try {
                     val realId = videoDetails?.realId ?: videoIdValue
-                    fetchFavouriteStatus(realId)
+                    LocalFavoritesManager.isFavorite(video.id)
                 } catch (e: Exception) {
                     false
                 }
@@ -535,7 +521,7 @@ fun VideoPlayerScreen(
                 val favouriteStatusDeferred = async {
                     try {
                         val realId = videoDetails?.realId ?: video.id
-                        val status = fetchFavouriteStatus(realId)
+                        val status = LocalFavoritesManager.isFavorite(video.id)
                         Log.d(TAG, "✅ 收藏状态 (ID: $realId): $status")
                         status
                     } catch (e: Exception) {
@@ -617,7 +603,7 @@ fun VideoPlayerScreen(
     
     LaunchedEffect(isFullscreen) {
         activity?.requestedOrientation = if (isFullscreen) {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
@@ -754,7 +740,7 @@ fun VideoPlayerScreen(
     }
 
     when {
-        isLoading -> LoadingState(video?.title ?: "加载中...")
+        isLoading -> LoadingState(video?.title ?: "加载中...", video?.thumbnailUrl)
         errorMessage != null -> VideoErrorState(
             message = errorMessage!!,
             onBack = { onBack(false) },
@@ -961,15 +947,12 @@ fun VideoPlayerScreen(
                                 isFavourite = isFavourite,
                                 onFavouriteToggle = {
                                     if (video == null) return@PlayerControls
-                                    if (!userState.isLoggedIn) {
-                                        Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                        return@PlayerControls
-                                    }
                                     coroutineScope.launch {
                                         isTogglingFavourite = true
                                         try {
                                             val realId = videoDetails?.realId ?: video.id
-                                            val success = toggleFavourite(realId, !isFavourite)
+                                            LocalFavoritesManager.toggle(video)
+                                            val success = true
                                             if (success) {
                                                 isFavourite = !isFavourite
                                                 Toast.makeText(context, if (isFavourite) "已添加到收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
@@ -1143,15 +1126,12 @@ fun VideoPlayerScreen(
                                         isFavourite = isFavourite,
                                         onFavouriteToggle = {
                                             if (video == null) return@PlayerControls
-                                            if (!userState.isLoggedIn) {
-                                                Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                                return@PlayerControls
-                                            }
                                             coroutineScope.launch {
                                                 isTogglingFavourite = true
                                                 try {
                                                     val realId = videoDetails?.realId ?: video.id
-                                                    val success = toggleFavourite(realId, !isFavourite)
+                                                    LocalFavoritesManager.toggle(video)
+                                            val success = true
                                                     if (success) {
                                                         isFavourite = !isFavourite
                                                         Toast.makeText(context, if (isFavourite) "已添加到收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
@@ -1241,19 +1221,12 @@ fun VideoPlayerScreen(
                                             isTogglingFavourite = isTogglingFavourite,
                                             onFavouriteToggle = {
                                                 if (video == null) return@VideoInfoSection
-                                                if (!userState.isLoggedIn) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "请先登录",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                    return@VideoInfoSection
-                                                }
                                                 coroutineScope.launch {
                                                     isTogglingFavourite = true
                                                     try {
                                                         val realId = videoDetails?.realId ?: video.id
-                                                        val success = toggleFavourite(realId, !isFavourite)
+                                                        LocalFavoritesManager.toggle(video)
+                                            val success = true
                                                         if (success) {
                                                             isFavourite = !isFavourite
                                                             Toast.makeText(
@@ -1439,15 +1412,12 @@ fun VideoPlayerScreen(
                                         isFavourite = isFavourite,
                                         onFavouriteToggle = {
                                             if (video == null) return@PlayerControls
-                                            if (!userState.isLoggedIn) {
-                                                Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                                return@PlayerControls
-                                            }
                                             coroutineScope.launch {
                                                 isTogglingFavourite = true
                                                 try {
                                                     val realId = videoDetails?.realId ?: video.id
-                                                    val success = toggleFavourite(realId, !isFavourite)
+                                                    LocalFavoritesManager.toggle(video)
+                                            val success = true
                                                     if (success) {
                                                         isFavourite = !isFavourite
                                                         Toast.makeText(context, if (isFavourite) "已添加到收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
@@ -1531,19 +1501,12 @@ fun VideoPlayerScreen(
                                         isTogglingFavourite = isTogglingFavourite,
                                         onFavouriteToggle = {
                                             if (video == null) return@VideoInfoSection
-                                            if (!userState.isLoggedIn) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "请先登录",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                                return@VideoInfoSection
-                                            }
                                             coroutineScope.launch {
                                                 isTogglingFavourite = true
                                                 try {
                                                     val realId = videoDetails?.realId ?: video.id
-                                                    val success = toggleFavourite(realId, !isFavourite)
+                                                    LocalFavoritesManager.toggle(video)
+                                            val success = true
                                                     if (success) {
                                                         isFavourite = !isFavourite
                                                         Toast.makeText(
@@ -1732,62 +1695,75 @@ private fun ClickableUrlText(
 }
 
 @Composable
-private fun LoadingState(title: String) {
+private fun LoadingState(title: String, coverUrl: String? = null) {
+    // 模糊封面加载页：封面放大模糊铺满 + 深色遮罩 + 玻璃卡加载指示
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
+        if (!coverUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.25f
+                        scaleY = 1.25f
+                    }
+                    .then(
+                        // API 31+ 真模糊；低版本靠遮罩+缩放模拟
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                            Modifier.blur(28.dp) else Modifier
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+            )
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF2A1A22), Color(0xFF17141C))
+                        )
+                    )
+            )
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier
+                .padding(horizontal = 32.dp)
+                .glassCard()
+                .padding(horizontal = 28.dp, vertical = 28.dp)
         ) {
-            Card(
-                modifier = Modifier.size(120.dp),
-                shape = CircleShape,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(56.dp),
-                        strokeWidth = 4.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(32.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(52.dp),
+                strokeWidth = 4.dp,
+                color = GlassColors.Accent
+            )
+            Spacer(modifier = Modifier.height(20.dp))
             Text(
                 text = "正在加载视频...",
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = AlphaHigh),
+                color = Color.White,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(12.dp))
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(0.8f)
-                    .padding(horizontal = 32.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = AlphaLow)
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = AlphaMedium),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(16.dp),
-                    textAlign = TextAlign.Center
-                )
-            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -3251,9 +3227,16 @@ private fun VideoInfoSection(
                                     }
                                 } else null,
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    containerColor = Color.White.copy(alpha = 0.45f),
+                                    selectedContainerColor = Color(0xFFE85A83).copy(alpha = 0.92f),
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedPartIndex == index,
+                                    borderColor = Color.White.copy(alpha = 0.6f),
+                                    selectedBorderColor = Color.White.copy(alpha = 0.8f)
                                 )
                             )
                         }
@@ -3735,7 +3718,14 @@ private fun InfoSection(
                             text = itemText,
                             style = MaterialTheme.typography.labelSmall
                         )
-                    }
+                    },
+                    colors = SuggestionChipDefaults.suggestionChipColors(
+                        containerColor = Color.White.copy(alpha = 0.45f)
+                    ),
+                    border = SuggestionChipDefaults.suggestionChipBorder(
+                        enabled = true,
+                        borderColor = Color.White.copy(alpha = 0.6f)
+                    )
                 )
             }
         }
@@ -3754,7 +3744,7 @@ private fun handleDownload(
     isLoggedIn: Boolean
 ) {
     if (!isLoggedIn) {
-        Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "请先登录离线账号", Toast.LENGTH_SHORT).show()
         return
     }
     

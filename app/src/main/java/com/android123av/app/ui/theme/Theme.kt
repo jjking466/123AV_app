@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import com.android123av.app.state.ThemeStateManager
+import com.android123av.app.ui.GlassBackground
 import com.android123av.app.constants.AppConstants
 import androidx.compose.ui.platform.LocalConfiguration
 
@@ -184,7 +185,9 @@ fun MyApplicationTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+        typography = Typography
+    ) {
+        // Liquid Glass 渐变背景衬托全应用玻璃层
+        GlassBackground { content() }
+    }
 }
