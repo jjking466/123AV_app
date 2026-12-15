@@ -75,7 +75,7 @@ fun NetworkTestScreen(
         endpoints = SiteManager.availableSites.map { site ->
             NetworkEndpoint(
                 name = site.name,
-                url = "${site.baseUrl}/zh",
+                url = "${site.baseUrl}/cn",
                 description = site.description
             )
         }
@@ -148,7 +148,7 @@ fun NetworkTestScreen(
                         endpoints = SiteManager.availableSites.map { site ->
                             NetworkEndpoint(
                                 name = site.name,
-                                url = "${site.baseUrl}/zh",
+                                url = "${site.baseUrl}/cn",
                                 description = site.description
                             )
                         }
@@ -620,12 +620,12 @@ private suspend fun testEndpoint(endpoint: NetworkEndpoint): TestResult {
         var timedOut = false
 
         try {
-            kotlinx.coroutines.withTimeout(1000L) {
+            kotlinx.coroutines.withTimeout(5000L) {
                 val url = URL(endpoint.url)
                 val connection = url.openConnection() as HttpURLConnection
                 connection.requestMethod = "HEAD"
-                connection.connectTimeout = 1000
-                connection.readTimeout = 1000
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
                 connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) NetworkTest/1.0")
 
                 val responseCode = connection.responseCode

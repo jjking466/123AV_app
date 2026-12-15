@@ -36,16 +36,10 @@ object SiteManager {
             isDefault = true
         ),
         VideoSite(
-            id = "123av_ws",
-            name = "123AV WS",
-            baseUrl = "https://123av.ws",
-            description = "备用站点1"
-        ),
-        VideoSite(
             id = "1av_to",
             name = "1AV TO",
             baseUrl = "https://1av.to",
-            description = "备用站点2"
+            description = "备用站点"
         )
     )
 
@@ -132,7 +126,25 @@ object SiteManager {
         return "$baseUrl$cleanPath"
     }
 
+    /**
+     * 站点中文路径已由 /zh 改为 /cn（2026-12 改版）。
+     * 入参可能是相对路径（"v/xxx"、"genres"）、带语言前缀的站内 href
+     * （"/cn/genres/xxx"、旧的 "/zh/..."）或完整 URL，统一归一化后拼 /cn/ 前缀，
+     * 避免出现 /cn/cn/ 这类重复前缀。
+     */
     fun buildZhUrl(path: String): String {
-        return buildUrl("/zh/$path")
+        var clean = path.trim()
+        val baseUrl = getCurrentBaseUrl().removeSuffix("/")
+        if (clean.startsWith(baseUrl)) {
+            clean = clean.removePrefix(baseUrl)
+        }
+        clean = clean.removePrefix("/")
+        for (prefix in listOf("cn/", "zh/", "tw/")) {
+            if (clean.startsWith(prefix)) {
+                clean = clean.removePrefix(prefix)
+                break
+            }
+        }
+        return buildUrl("/cn/$clean")
     }
 }

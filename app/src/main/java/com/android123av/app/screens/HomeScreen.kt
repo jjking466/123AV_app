@@ -98,13 +98,13 @@ private const val TAG = "HomeScreen"
 
 enum class SortOption(val displayName: String, val param: String) {
     RELEASE_DATE("发布日期", "release_date"),
-    RECENT_UPDATE("最近更新", "recent_update"),
-    TRENDING("热门", "trending"),
-    MOST_FAVOURITE("最受欢迎", "most_favourited"),
-    MOST_VIEWED_TODAY("今天最多观看", "most_viewed_today"),
-    MOST_VIEWED_WEEK("本周最多观看", "most_viewed_week"),
-    MOST_VIEWED_MONTH("本月最多观看", "most_viewed_month"),
-    MOST_VIEWED("最多观看", "most_viewed")
+    RECENT_UPDATE("最近更新", "recent"),
+    TRENDING("热门", "hot"),
+    MOST_FAVOURITE("最多关注", "follows"),
+    MOST_VIEWED_TODAY("今日观看", "today"),
+    MOST_VIEWED_WEEK("每周观看", "week"),
+    MOST_VIEWED_MONTH("每月观看", "month"),
+    MOST_VIEWED("最受欢迎", "views")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,11 +155,11 @@ fun HomeScreen(
 
     fun getCategoryUrl(category: String): String {
         return when (category) {
-            "新发布" -> SiteManager.buildZhUrl("dm9/new-release")
-            "最近更新" -> SiteManager.buildZhUrl("dm9/recent-update")
-            "正在观看" -> SiteManager.buildZhUrl("dm9/trending")
-            "未审查" -> SiteManager.buildZhUrl("dm9/uncensored?sort=${selectedSortOption.param}")
-            else -> SiteManager.buildZhUrl("dm9")
+            "新发布" -> SiteManager.buildZhUrl("new")
+            "最近更新" -> SiteManager.buildZhUrl("recent")
+            "正在观看" -> SiteManager.buildZhUrl("hot")
+            "未审查" -> SiteManager.buildZhUrl("uncensored?sort=${selectedSortOption.param}")
+            else -> SiteManager.buildZhUrl("all")
         }
     }
 

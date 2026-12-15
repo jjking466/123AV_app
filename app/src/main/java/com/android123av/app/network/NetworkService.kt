@@ -371,7 +371,7 @@ suspend fun fetchAllVideoParts(context: android.content.Context, videoId: String
                         val script = """
                             (function() {
                                 const parts = [];
-                                const scenes = document.querySelectorAll('#scenes a');
+                                const scenes = document.querySelectorAll('.switch__items .switch__btn, #scenes a');
                                 scenes.forEach((link, index) => {
                                     parts.push({
                                         index: index,
@@ -513,7 +513,7 @@ private fun clickNextPart(
 
     val script = """
         (function() {
-            const scenes = document.querySelectorAll('#scenes a');
+            const scenes = document.querySelectorAll('.switch__items .switch__btn, #scenes a');
             if (scenes[$currentIndex]) {
                 scenes[$currentIndex].click();
                 return true;
@@ -550,7 +550,7 @@ private fun clickNextPartByIndex(
 
     val script = """
         (function() {
-            const scenes = document.querySelectorAll('#scenes a');
+            const scenes = document.querySelectorAll('.switch__items .switch__btn, #scenes a');
             if (scenes[$index]) {
                 scenes[$index].click();
                 return true;
@@ -907,25 +907,38 @@ fun parseVideosFromHtml(html: String): Pair<List<Video>, PaginationInfo> {
     val videos = mutableListOf<Video>()
     val doc: Document = Jsoup.parse(html)
 
-    val videoElements = doc.select("div.box-item")
+    // 新站列表卡片：div.card（旧站为 div.box-item，保留兜底）
+    val videoElements = doc.select("div.card").ifEmpty { doc.select("div.box-item") }
 
     videoElements.forEachIndexed { index, element ->
-        val thumbnailUrl = element.select("div.thumb img.lazyload").attr("data-src")
+        val linkElement = element.selectFirst("a.card__link")
+            ?: element.selectFirst("a.card__cover")
+            ?: element.selectFirst("div.detail a")
+        val href = linkElement?.attr("href") ?: ""
+        // 推荐区模板卡片的 href 是 Alpine 绑定（:href），无真实链接，跳过
+        if (href.isBlank() || !href.contains("/v/")) return@forEachIndexed
 
-        val title = element.select("div.detail a").text() ?: "未知标题"
+        val thumbnailUrl = element.selectFirst("img.card__img")?.attr("src")
+            ?: element.select("div.thumb img.lazyload").attr("data-src")
 
-        val duration = element.select("div.duration").text() ?: ""
+        val title = element.selectFirst("h3.card__title a")?.text()
+            ?: element.select("div.detail a").text()
+            ?: "未知标题"
 
-        val href = element.select("div.detail a").attr("href")
-        val rawId = if (href.contains("/")) href.substringAfterLast("/") else href
+        val duration = element.selectFirst("span.card__dur")?.text()
+            ?: element.select("div.duration").text()
+            ?: ""
+
+        val rawId = href.substringAfterLast("/").substringBefore("?")
         val id = rawId.ifEmpty { "video_${System.currentTimeMillis()}_$index" }
 
-        val favouriteElement = element.select("div.favourite").firstOrNull()
-        val favouriteCount = favouriteElement?.let { el ->
-            val vScope = el.attr("v-scope") ?: ""
-            val regex = Regex("Favourite\\('movie',\\s*(\\d+),")
-            regex.find(vScope)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        } ?: 0
+        // 新站卡片 x-data="save({ type: 'title', id: 123, ... })" 中的数字 ID
+        val xData = element.attr("x-data") ?: ""
+        val favouriteCount = Regex("id:\\s*(\\d+)").find(xData)?.groupValues?.get(1)?.toIntOrNull()
+            ?: element.select("div.favourite").firstOrNull()?.let { el ->
+                Regex("Favourite\\('movie',\\s*(\\d+),").find(el.attr("v-scope") ?: "")
+                    ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            } ?: 0
 
         videos.add(Video(id, title, duration, thumbnailUrl, favouriteCount = favouriteCount))
     }
@@ -957,7 +970,7 @@ fun parseVideosFromHtml(html: String): Pair<List<Video>, PaginationInfo> {
 
 suspend fun fetchUserFavorites(page: Int = 1): Pair<List<Video>, PaginationInfo> = withContext(Dispatchers.IO) {
     val currentBaseUrl = SiteManager.getCurrentBaseUrl()
-    val favoritesUrl = SiteManager.buildZhUrl("user/collection?page=$page")
+    val favoritesUrl = SiteManager.buildZhUrl("me/collection?page=$page")
 
     val request = Request.Builder()
         .url(favoritesUrl)
@@ -982,151 +995,101 @@ suspend fun fetchUserFavorites(page: Int = 1): Pair<List<Video>, PaginationInfo>
 }
 
 fun parseFavoritesFromHtml(html: String): Pair<List<Video>, PaginationInfo> {
-    val videos = mutableListOf<Video>()
-
-    try {
-        val doc = org.jsoup.Jsoup.parse(html)
-
-        val videoElements = doc.select("div.box-item")
-
-        videoElements.forEachIndexed { index, element ->
-            try {
-                val titleElement = element.select("div.detail a").first()
-                val title = titleElement?.text() ?: ""
-
-                val imgElement = element.select("img").first()
-                val thumbnailUrl = imgElement?.attr("data-src") ?: imgElement?.attr("src") ?: ""
-
-                val durationElement = element.select("div.duration").first()
-                val duration = durationElement?.text() ?: "00:00"
-
-                val href = element.select("div.detail a").attr("href")
-
-                val rawVideoId = if (href.contains("/")) href.substringAfterLast("/") else href
-                val videoId = rawVideoId.ifEmpty { "fav_${System.currentTimeMillis()}_$index" }
-
-                if (title.isNotBlank()) {
-                    videos.add(Video(
-                        id = videoId,
-                        title = title.trim(),
-                        duration = duration,
-                        thumbnailUrl = thumbnailUrl.ifBlank { "https://picsum.photos/id/${(AppConstants.THUMBNAIL_RANDOM_MIN..AppConstants.THUMBNAIL_RANDOM_MAX).random()}/300/200" },
-                        videoUrl = null
-                    ))
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        val paginationInfo = parsePaginationInfo(doc)
-
-        return Pair(videos, paginationInfo)
-
+    return try {
+        parseVideosFromHtml(html)
     } catch (e: Exception) {
-        return Pair(emptyList(), PaginationInfo(1, 1, false, false))
+        Pair(emptyList(), PaginationInfo(1, 1, false, false))
     }
 }
 
 fun parsePaginationInfo(doc: Document): PaginationInfo {
-    val currentPageElement = doc.selectFirst("li.page-item.active span.page-link")
-    val currentPage = currentPageElement?.text()?.toIntOrNull() ?: 1
+    // 新站分页：.pager__pages a.is-on 为当前页，a[rel=last] 指向末页，
+    // .pager__total 形如 "/ 5000"；旧站为 li.page-item，保留兜底。
+    val currentPage = doc.selectFirst(".pager__pages a.is-on")?.text()?.toIntOrNull()
+        ?: doc.selectFirst("li.page-item.active span.page-link")?.text()?.toIntOrNull()
+        ?: 1
 
-    val pageLinks = doc.select("li.page-item a.page-link")
     var totalPages = currentPage
-
-    pageLinks.forEach { link ->
+    doc.select(".pager__pages a[href]").forEach { link ->
+        val pageNum = Regex("[?&]page=(\\d+)").find(link.attr("href"))
+            ?.groupValues?.get(1)?.toIntOrNull()
+        if (pageNum != null && pageNum > totalPages) totalPages = pageNum
+    }
+    doc.selectFirst(".pager__total")?.text()
+        ?.replace("[^0-9]".toRegex(), "")?.toIntOrNull()
+        ?.let { if (it > totalPages) totalPages = it }
+    doc.select("li.page-item a.page-link").forEach { link ->
         val pageNum = link.text()?.toIntOrNull()
-        if (pageNum != null && pageNum > totalPages) {
-            totalPages = pageNum
+        if (pageNum != null && pageNum > totalPages) totalPages = pageNum
+    }
+
+    val hasNextPage = doc.select("a.pager__nav[rel*=next]").isNotEmpty() ||
+        doc.select("li.page-item a.page-link[rel*=next]").isNotEmpty()
+    val hasPrevPage = doc.select("a.pager__nav[rel*=prev]").isNotEmpty() ||
+        doc.select("li.page-item a.page-link[rel*=prev]").isNotEmpty()
+
+    val categoryTitle = doc.selectFirst("h1.pagehead__title")?.text()
+        ?: doc.selectFirst("div.title h2")?.text()
+        ?: doc.selectFirst("h1")?.text()
+        ?: ""
+
+    val videoCount = doc.selectFirst(".pagehead__count")?.text()
+        ?: doc.selectFirst("div.title div.text-muted")?.text()
+        ?: ""
+
+    val totalResults = videoCount.replace("[^0-9]".toRegex(), "").toIntOrNull() ?: 0
+
+    // 新站排序：filters 表单中 name=sort 的隐藏域为当前值，
+    // 同组 .sel__opt 按钮的 @click 里带候选值与文案。
+    var currentSort = ""
+    val sortOptions = mutableListOf<com.android123av.app.models.SortOption>()
+    val sortInput = doc.selectFirst("input[name=sort]")
+    if (sortInput != null) {
+        currentSort = sortInput.attr("value") ?: ""
+        val container = sortInput.parent()
+        container?.select("button.sel__opt")?.forEach { item ->
+            val value = Regex("input\\.value='([^']*)'").find(item.attr("@click") ?: "")
+                ?.groupValues?.get(1) ?: ""
+            val title = item.text()?.trim() ?: ""
+            if (title.isNotEmpty() && value.isNotEmpty()) {
+                sortOptions.add(
+                    com.android123av.app.models.SortOption(title, value, value == currentSort)
+                )
+            }
         }
     }
-
-    val hasNextPage = doc.select("li.page-item a.page-link[rel*=next]").isNotEmpty()
-    val hasPrevPage = doc.select("li.page-item a.page-link[rel*=prev]").isNotEmpty()
-
-    val titleElement = doc.selectFirst("div.title h2")
-    var categoryTitle = titleElement?.text() ?: ""
-
-    if (categoryTitle.isEmpty()) {
-        val h1Element = doc.selectFirst("h1")
-        categoryTitle = h1Element?.text() ?: ""
+    if (currentSort.isEmpty()) {
+        currentSort = doc.selectFirst("div.dropdown.show span.text-muted + span")?.text() ?: ""
     }
 
-    val videoCountElement = doc.selectFirst("div.title div.text-muted")
-    val videoCount = videoCountElement?.text() ?: ""
-
-    val totalResultsText = videoCount
-        .replace(",", "")
-        .replace("视频", "")
-        .replace(" ", "")
-    val totalResults = totalResultsText.toIntOrNull() ?: 0
-
-    val currentSort = doc.selectFirst("div.dropdown.show span.text-muted + span")?.text() ?: ""
-
+    // 女演员详情页头部：.ahero（旧站 div.detail.ml-4，保留兜底）
     val actressDetail = try {
-        val actressDetailElement = doc.selectFirst("div.detail.ml-4.text-left.title")
-        val avatarElement = doc.selectFirst("div.avatar img")
-        val avatarUrl = avatarElement?.attr("src")?.trim() ?: ""
-
-        if (actressDetailElement != null) {
-            val name = actressDetailElement.selectFirst("h3")?.text()?.trim() ?: ""
-            val textMutedElements = actressDetailElement.select("div.text-muted")
-            var birthday = ""
-            var height = ""
-            var measurements = ""
-            var videoCountActress = 0
-
-            textMutedElements.forEachIndexed { index, element ->
-                val text = element.text().trim()
-                if (text.contains("岁")) {
-                    birthday = text
-                } else if (text.contains("cm")) {
-                    val parts = text.split("/")
-                    if (parts.isNotEmpty()) {
-                        height = parts[0].trim()
-                    }
-                    if (parts.size > 1) {
-                        measurements = parts[1].trim()
-                    }
-                } else if (text.contains("视频")) {
-                    val countText = text.replace("[^0-9]".toRegex(), "")
-                    videoCountActress = countText.toIntOrNull() ?: 0
-                }
-            }
-
+        val hero = doc.selectFirst(".ahero")
+        if (hero != null) {
+            val name = hero.selectFirst(".ahero__name")?.text()?.trim()
+                ?: hero.selectFirst("h1")?.text()?.trim() ?: ""
+            val avatarStyle = hero.selectFirst(".ahero__avatar")?.attr("style") ?: ""
+            val avatarUrl = Regex("url\\('?([^')]+)'?\\)").find(avatarStyle)
+                ?.groupValues?.get(1) ?: ""
+            val metaText = hero.selectFirst(".ahero__meta")?.text() ?: ""
+            val statsText = hero.selectFirst(".ahero__stats")?.text() ?: ""
+            val videoCountActress = Regex("([0-9,]+)\\s*(?:个)?视频").find(statsText + " " + metaText)
+                ?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
             if (name.isNotEmpty()) {
-                com.android123av.app.models.ActressDetail(name, avatarUrl, birthday, height, measurements, videoCountActress)
-            } else {
-                null
-            }
+                com.android123av.app.models.ActressDetail(
+                    name, avatarUrl, "", "", "", videoCountActress
+                )
+            } else null
         } else {
-            null
+            val actressDetailElement = doc.selectFirst("div.detail.ml-4.text-left.title")
+            val avatarUrl = doc.selectFirst("div.avatar img")?.attr("src")?.trim() ?: ""
+            val name = actressDetailElement?.selectFirst("h3")?.text()?.trim() ?: ""
+            if (actressDetailElement != null && name.isNotEmpty()) {
+                com.android123av.app.models.ActressDetail(name, avatarUrl, "", "", "", 0)
+            } else null
         }
     } catch (e: Exception) {
         null
-    }
-
-    val sortOptions = mutableListOf<com.android123av.app.models.SortOption>()
-
-    val sortDropdowns = doc.select("div.dropdown-menu")
-    for (sortDropdown in sortDropdowns) {
-        val dropdownParent = sortDropdown.parent()
-        val dropdownLabel = dropdownParent?.select("span.text-muted")?.firstOrNull()?.text() ?: ""
-
-        if (dropdownLabel.contains("排序方式")) {
-            val sortItems = sortDropdown.select("a.dropdown-item")
-            sortItems.forEach { item ->
-                val href = item.attr("href")
-                if (href.contains("?sort=")) {
-                    val title = item.selectFirst("span")?.text() ?: ""
-                    val sortValue = href.substringAfter("?sort=").substringBefore("&")
-                    if (title.isNotEmpty() && sortValue.isNotEmpty()) {
-                        sortOptions.add(com.android123av.app.models.SortOption(title, sortValue, title == currentSort))
-                    }
-                }
-            }
-            break
-        }
     }
 
     return PaginationInfo(
@@ -1224,7 +1187,7 @@ suspend fun toggleFavourite(videoId: String, isAdd: Boolean): Boolean = withCont
 suspend fun fetchNavigationMenu(): Pair<List<com.android123av.app.models.MenuSection>, String?> {
     return withContext(Dispatchers.IO) {
         try {
-            val url = SiteManager.buildZhUrl("dm9")
+            val url = SiteManager.buildZhUrl("")
             val request = Request.Builder()
                 .url(url)
                 .headers(commonHeaders())

@@ -27,7 +27,10 @@ object HtmlParserUtils {
         val doc = Jsoup.parse(html)
         val itemsList = mutableListOf<T>()
         
-        val elements = selectFirstAvailable(doc, "div.bl-item", "div.box-item", "div.item")
+        // 新站：类别 a.gchip、制作商 a.mcard、系列 a.srow；旧站 div 结构兜底
+        val elements = selectFirstAvailable(
+            doc, "a.gchip", "a.mcard", "a.srow", "div.bl-item", "div.box-item", "div.item"
+        )
         
         elements.forEachIndexed { index, element ->
             val item = itemMapper(element, index)
@@ -42,14 +45,20 @@ object HtmlParserUtils {
     }
     
     fun extractLinkInfo(element: Element): Pair<String, String>? {
-        val linkElement = element.selectFirst("a") ?: return null
+        val linkElement = if (element.tagName() == "a") element
+            else element.selectFirst("a") ?: return null
         val href = linkElement.attr("href").trim()
-        val id = if (href.contains("/")) href.substringAfterLast("/") else href
+        val id = href.substringAfterLast("/").substringBefore("?")
         return Pair(href, id)
     }
     
     fun extractName(element: Element): String {
-        var name = element.attr("title").trim()
+        var name = element.selectFirst(".gchip__name, .mcard__name, .srow__name")
+            ?.text()?.trim() ?: ""
+
+        if (name.isEmpty()) {
+            name = element.attr("title").trim()
+        }
         
         if (name.isEmpty()) {
             val linkElement = element.selectFirst("a")
@@ -86,9 +95,12 @@ object HtmlParserUtils {
     
     fun extractVideoCount(element: Element): Int {
         val linkElement = element.selectFirst("a")
-        val videoCountText = linkElement?.selectFirst("div.text-muted")?.text()?.trim() ?: 
-                             element.selectFirst("div.text-muted")?.text()?.trim() ?: "0"
-        return videoCountText.replace("[^0-9]".toRegex(), "").toIntOrNull() ?: 0
+        val videoCountText = element.selectFirst(".gchip__count, .mcard__meta, .srow__meta")
+            ?.text()?.trim()
+            ?: linkElement?.selectFirst("div.text-muted")?.text()?.trim()
+            ?: element.selectFirst("div.text-muted")?.text()?.trim() ?: "0"
+        return Regex("([0-9][0-9,]*)").find(videoCountText)
+            ?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
     }
     
     fun extractAvatarUrl(element: Element): String {
@@ -97,89 +109,11 @@ object HtmlParserUtils {
     }
     
     fun parsePaginationInfo(doc: Document, currentUrl: String = "", defaultTitle: String = "", isActressPage: Boolean = false): PaginationInfo {
-        val currentPageElement = doc.selectFirst("li.page-item.active span.page-link")
-        val currentPage = currentPageElement?.text()?.toIntOrNull() ?: 1
-
-        val pageLinks = doc.select("li.page-item a.page-link")
-        var totalPages = currentPage
-
-        pageLinks.forEach { link ->
-            val pageNum = link.text()?.toIntOrNull()
-            if (pageNum != null && pageNum > totalPages) {
-                totalPages = pageNum
-            }
-        }
-
-        val hasNextPage = doc.select("li.page-item a.page-link[rel*=next]").isNotEmpty()
-        val hasPrevPage = doc.select("li.page-item a.page-link[rel*=prev]").isNotEmpty()
-
-        val titleElement = doc.selectFirst("div.title h2")
-        val categoryTitle = titleElement?.text() ?: ""
-        
-        val finalTitle = categoryTitle.ifEmpty {
-            val h1Element = doc.selectFirst("h1")
-            h1Element?.text() ?: defaultTitle
-        }
-
-        val videoCountElement = doc.selectFirst("div.title div.text-muted")
-        val videoCount = videoCountElement?.text() ?: ""
-
-        val totalResultsText = if (isActressPage) {
-            videoCount
-                .replace(",", "")
-                .replace("女演员", "")
-                .replace(" ", "")
+        val info = com.android123av.app.network.parsePaginationInfo(doc)
+        return if (info.categoryTitle.isEmpty() && defaultTitle.isNotEmpty()) {
+            info.copy(categoryTitle = defaultTitle)
         } else {
-            videoCount
-                .replace(",", "")
-                .replace("视频", "")
-                .replace("女演员", "")
-                .replace("项目", "")
-                .replace(" ", "")
+            info
         }
-        val totalResults = totalResultsText.toIntOrNull() ?: 0
-
-        val currentSort = if (isActressPage) {
-            doc.selectFirst("div.dropdown.show span.text-muted + span")?.text() ?: ""
-        } else if (currentUrl.contains("?sort=")) {
-            currentUrl.substringAfter("?sort=").substringBefore("&")
-        } else {
-            ""
-        }
-        
-        val sortOptions = mutableListOf<SortOption>()
-        
-        val sortDropdowns = doc.select("div.dropdown-menu")
-        for (sortDropdown in sortDropdowns) {
-            val dropdownParent = sortDropdown.parent()
-            val dropdownLabel = dropdownParent?.select("span.text-muted")?.firstOrNull()?.text() ?: ""
-            
-            if (dropdownLabel.contains("排序方式")) {
-                val sortItems = sortDropdown.select("a.dropdown-item")
-                sortItems.forEach { item ->
-                    val href = item.attr("href")
-                    if (href.contains("?sort=")) {
-                        val title = item.selectFirst("span")?.text() ?: ""
-                        val sortValue = href.substringAfter("?sort=").substringBefore("&")
-                        if (title.isNotEmpty() && sortValue.isNotEmpty()) {
-                            sortOptions.add(SortOption(title, sortValue, sortValue == currentSort))
-                        }
-                    }
-                }
-                break
-            }
-        }
-
-        return PaginationInfo(
-            currentPage = currentPage,
-            totalPages = totalPages,
-            hasNextPage = hasNextPage || currentPage < totalPages,
-            hasPrevPage = hasPrevPage || currentPage > 1,
-            totalResults = totalResults,
-            categoryTitle = finalTitle,
-            videoCount = videoCount,
-            currentSort = currentSort,
-            sortOptions = sortOptions
-        )
     }
 }
