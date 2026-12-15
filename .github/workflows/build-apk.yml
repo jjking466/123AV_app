@@ -61,14 +61,38 @@ jobs:
       - name: Setup signing configs
         if: inputs.build_type == 'release'
         run: |
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/release.keystore
-          cat > app/keystore.properties <<EOF
-          storePassword=${{ secrets.KEY_STORE_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$KEY_STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "使用仓库 Secrets 中配置的正式签名密钥。"
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            cat > app/keystore.properties <<EOF
+          storePassword=$KEY_STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
           EOF
+          else
+            echo "::warning::未配置完整的签名 Secrets，正在临时生成签名密钥。本次 APK 的签名与后续构建不一致，用户无法覆盖升级，只能卸载后重装；正式分发前请配置 RELEASE_KEYSTORE_BASE64、KEY_STORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD。"
+            TEMP_PASSWORD="$(openssl rand -base64 24)"
+            echo "::add-mask::$TEMP_PASSWORD"
+            keytool -genkeypair -v \
+              -keystore app/release.keystore \
+              -alias 123av \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$TEMP_PASSWORD" \
+              -keypass "$TEMP_PASSWORD" \
+              -dname "CN=123AV, OU=CI, O=jjking466, C=CN"
+            cat > app/keystore.properties <<EOF
+          storePassword=$TEMP_PASSWORD
+          keyAlias=123av
+          keyPassword=$TEMP_PASSWORD
+          EOF
+          fi
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
       - name: Build Debug APK
         if: inputs.build_type == 'debug'
