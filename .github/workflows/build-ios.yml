@@ -1,0 +1,92 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: '创建 GitHub Release?'
+        required: true
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      release_tag:
+        description: 'Git Tag（如 ios-v1.0.0）'
+        required: false
+        default: 'ios-v1.0.0'
+      release_name:
+        description: 'Release 名称（如 iOS v1.0.0）'
+        required: false
+        default: 'iOS v1.0.0'
+      release_body:
+        description: 'Release 说明'
+        required: false
+        default: 'SwiftUI iOS 版首版：首页栏目、搜索、分类、详情与分集播放、本地收藏、可用性检测。未签名 IPA，需用 AltStore/SideStore 自签安装（免费 Apple ID 7 天续签）。'
+
+jobs:
+  build:
+    runs-on: macos-14
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate app icon
+        run: python3 ios/scripts/generate_icon.py
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project 123AV.xcodeproj \
+            -scheme 123AV \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/123AV.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload build/123AV.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build && zip -r 123AV.ipa Payload
+          ls -lh 123AV.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: ios/build/123AV.ipa
+          retention-days: 7
+
+      - name: Create GitHub Release
+        if: inputs.create_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ios/build/123AV.ipa
+          tag_name: ${{ inputs.release_tag }}
+          name: ${{ inputs.release_name || inputs.release_tag }}
+          body: ${{ inputs.release_body }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
