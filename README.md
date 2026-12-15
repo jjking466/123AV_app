@@ -104,7 +104,7 @@ keyPassword=...
 
 ### CI
 
-仓库包含 GitHub Actions 工作流 `.github/workflows/build-apk.yml`，目前仅支持手动触发（`workflow_dispatch`）：可选择构建 Debug 或 Release APK、运行 Lint，并可选择在 Release 构建时创建 GitHub Release。Release 签名通过仓库 Secrets（`RELEASE_KEYSTORE_BASE64`、`KEY_STORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`）注入。
+仓库包含 GitHub Actions 工作流 `.github/workflows/build-apk.yml`，目前仅支持手动触发（`workflow_dispatch`）：可选择构建 Debug 或 Release APK、运行 Lint，并可选择在 Release 构建时创建 GitHub Release。Release 签名优先通过仓库 Secrets（`RELEASE_KEYSTORE_BASE64`、`KEY_STORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`）注入；如果 Secrets 未配置完整，工作流会在 CI 中临时生成一次性签名密钥完成构建，但这样产出的 APK 与后续构建签名不一致，用户无法覆盖升级，只适合测试，正式分发前务必配置正式签名 Secrets。
 
 ## 权限说明
 
