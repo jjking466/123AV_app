@@ -20,6 +20,10 @@ import androidx.compose.ui.unit.dp
 import com.android123av.app.models.MenuItem
 import com.android123av.app.models.MenuSection
 import com.android123av.app.network.fetchNavigationMenu
+import com.android123av.app.ui.GlassCard
+import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.GlassColors
+import com.android123av.app.ui.glassCircle
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
@@ -84,14 +88,6 @@ fun AllVideo(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                        )
-                    )
-                )
                 .padding(paddingValues)
         ) {
             when {
@@ -129,13 +125,7 @@ fun AllVideo(
                                 fontWeight = FontWeight.Bold
                             )
                             
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                                ),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
+                            GlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -231,7 +221,7 @@ fun AllVideo(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(menuSections) { section ->
@@ -243,7 +233,7 @@ fun AllVideo(
                             )
                         }
                         item {
-                            Spacer(modifier = Modifier.height(80.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
                 }
@@ -259,15 +249,7 @@ private fun MenuSectionCard(
 ) {
     val sectionIcon = getSectionIcon(section.title)
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -286,15 +268,14 @@ private fun MenuSectionCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primary),
+                            .size(44.dp)
+                            .glassCircle(tint = GlassColors.Accent),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = sectionIcon,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = GlassColors.AccentDeep,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -335,31 +316,17 @@ private fun MenuItemChip(
     item: MenuItem,
     onClick: () -> Unit
 ) {
-    SuggestionChip(
+    GlassChip(
+        text = item.title,
         onClick = onClick,
-        label = {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
-            )
-        },
-        icon = {
+        leadingIcon = {
             Icon(
                 imageVector = Icons.Default.PlayArrow,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(16.dp),
+                tint = GlassColors.AccentDeep
             )
-        },
-        shape = RoundedCornerShape(20.dp),
-        colors = SuggestionChipDefaults.suggestionChipColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-            labelColor = MaterialTheme.colorScheme.onSurface
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-        )
+        }
     )
 }
 

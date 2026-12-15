@@ -64,6 +64,8 @@ private var lastStreamReferer: String? = null
 
 fun getStreamReferer(): String? = lastStreamReferer
 
+fun setStreamReferer(referer: String?) { lastStreamReferer = referer }
+
 /** 详情页 player(JSON.parse(...)) 中内嵌的分集 embed 信息。 */
 data class PlayerEmbedPart(
     val number: Int,
@@ -1039,6 +1041,46 @@ suspend fun fetchVideosData(url: String, page: Int = 1): List<Video> {
     return videos
 }
 
+/**
+ * 每页 20 条：站点固定每页 12 条（per_page/limit 参数无效，实测），
+ * 按 UI 页偏移合并请求 2-3 个站点页凑满 20 条，分页信息换算为 UI 页。
+ */
+suspend fun fetchVideosPage20(url: String, uiPage: Int): Pair<List<Video>, PaginationInfo> {
+    val pageSize = 20
+    val sitePageSize = 12
+    val offset = (uiPage - 1) * pageSize
+    var sitePage = offset / sitePageSize + 1
+    var skip = offset % sitePageSize
+    val result = mutableListOf<Video>()
+    var siteInfo: PaginationInfo? = null
+    while (result.size < pageSize) {
+        val (videos, html) = fetchVideosDataWithResponse(url, sitePage)
+        if (html.isNotEmpty() && siteInfo == null) {
+            siteInfo = parsePaginationInfo(Jsoup.parse(html))
+        }
+        if (videos.isEmpty()) break
+        result += videos.drop(skip)
+        skip = 0
+        if (siteInfo != null && sitePage >= siteInfo.totalPages) break
+        sitePage++
+    }
+    val totalSitePages = siteInfo?.totalPages ?: 1
+    val totalUiPages = maxOf(1, (totalSitePages * sitePageSize + pageSize - 1) / pageSize)
+    val info = PaginationInfo(
+        currentPage = uiPage,
+        totalPages = totalUiPages,
+        hasNextPage = uiPage < totalUiPages,
+        hasPrevPage = uiPage > 1,
+        totalResults = siteInfo?.totalResults ?: 0,
+        categoryTitle = siteInfo?.categoryTitle ?: "",
+        videoCount = siteInfo?.videoCount ?: "",
+        currentSort = siteInfo?.currentSort ?: "",
+        sortOptions = siteInfo?.sortOptions ?: emptyList(),
+        actressDetail = siteInfo?.actressDetail
+    )
+    return Pair(result.distinctBy { it.id }.take(pageSize), info)
+}
+
 suspend fun fetchVideoUrl(videoId: String, partIndex: Int = 0): String? = withContext(Dispatchers.IO) {
     fetchVideoUrlSync(videoId, partIndex)
 }
@@ -1101,14 +1143,7 @@ fun parseVideosFromHtml(html: String): Pair<List<Video>, PaginationInfo> {
     val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
     val searchUrl = SiteManager.buildZhUrl("search?keyword=$encodedQuery")
 
-    fetchVideosDataWithResponse(searchUrl, page).let { (videos, html) ->
-        val paginationInfo = if (html.isNotEmpty()) {
-            parsePaginationInfo(Jsoup.parse(html))
-        } else {
-            PaginationInfo(1, 1, false, false)
-        }
-        Pair(videos, paginationInfo)
-    }
+    fetchVideosPage20(searchUrl, page)
 }
 
 suspend fun fetchUserFavorites(page: Int = 1): Pair<List<Video>, PaginationInfo> = withContext(Dispatchers.IO) {

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import com.android123av.app.state.ThemeStateManager
 import com.android123av.app.ui.GlassBackground
+import com.android123av.app.ui.GlassColors
 import com.android123av.app.constants.AppConstants
 import androidx.compose.ui.platform.LocalConfiguration
 
@@ -183,8 +184,15 @@ fun MyApplicationTheme(
         else -> LightColorScheme
     }
 
+    // 主色固定粉色 accent，避免动态取色把主题带偏（深棕等）
+    val scheme = colorScheme.copy(
+        primary = GlassColors.Accent,
+        onPrimary = Color.White,
+        primaryContainer = GlassColors.Accent.copy(alpha = 0.22f),
+        onPrimaryContainer = if (isDarkTheme) Color.White else GlassColors.AccentDeep
+    )
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = scheme,
         typography = Typography
     ) {
         // Liquid Glass 渐变背景衬托全应用玻璃层

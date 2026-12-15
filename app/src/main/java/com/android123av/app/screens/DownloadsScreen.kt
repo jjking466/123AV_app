@@ -86,7 +86,7 @@ fun DownloadsScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
                 )
             )
         },
@@ -287,7 +287,7 @@ private fun DownloadTaskCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {

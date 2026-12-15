@@ -31,7 +31,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.android123av.app.state.UserStateManager
-import com.android123av.app.ui.glassCard
+import com.android123av.app.ui.GlassCard
+import com.android123av.app.ui.GlassColors
+import com.android123av.app.ui.glassCapsule
+import com.android123av.app.ui.glassCircle
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.android123av.app.R
 import com.android123av.app.ui.GlassButton
 import kotlinx.coroutines.launch
 
@@ -42,17 +48,11 @@ fun ProfileHeader(
     userEmail: String?,
     onHeaderClick: () -> Unit
 ) {
-    Card(
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
-            .glassCard()
-            .clickable { onHeaderClick() },
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-        shape = MaterialTheme.shapes.large
+            .padding(16.dp),
+        onClick = onHeaderClick
     ) {
         Box {
             Column(
@@ -63,20 +63,13 @@ fun ProfileHeader(
                 Row(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    Image(
+                        painter = painterResource(R.drawable.app_logo),
+                        contentDescription = null,
                         modifier = Modifier
                             .size(72.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isLoggedIn) Icons.Default.AccountCircle else Icons.Default.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
+                    )
                     
                     Spacer(modifier = Modifier.width(16.dp))
                     
@@ -105,14 +98,11 @@ fun ProfileHeader(
                         }
                         if (!isLoggedIn) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                shape = MaterialTheme.shapes.small
-                            ) {
+                            Box(modifier = Modifier.glassCapsule(selected = true)) {
                                 Text(
                                     text = "离线账号，数据仅保存在本机",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = Color.White,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
@@ -144,15 +134,9 @@ fun MenuItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .glassCard()
-            .clickable { onClick() },
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    GlassCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier
@@ -163,14 +147,13 @@ fun MenuItem(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .glassCircle(tint = GlassColors.Accent),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = GlassColors.AccentDeep,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -256,7 +239,7 @@ fun ProfileScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp)
-                    .padding(bottom = 80.dp),
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 AnimatedVisibility(
@@ -495,14 +478,9 @@ fun ProfileOptionsDialog(
                 Text("离线账号，数据仅保存在本机", style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(12.dp))
                 
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { action = "logout" },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { action = "logout" }
                 ) {
                     Row(
                         modifier = Modifier

@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,12 @@ import com.android123av.app.state.ThemeStateManager
 import com.android123av.app.state.UserStateManager
 import com.android123av.app.state.rememberUserState
 import com.android123av.app.state.WatchHistoryManager
+import com.android123av.app.network.SiteManager
+import com.android123av.app.state.SearchTrigger
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
 import com.android123av.app.network.initializeNetworkService
 import com.android123av.app.state.SearchHistoryManager
 import com.android123av.app.state.rememberAppState
@@ -85,8 +92,24 @@ fun MyApplicationApp() {
     }
     val appState = rememberAppState()
     val userState = rememberUserState()
+    val selectedSite by SiteManager.selectedSite.collectAsState()
+    val isMissAv = selectedSite.id == "missav_ws"
 
     val context = androidx.compose.ui.platform.LocalContext.current
+
+    // 向下滑动收缩底栏，向上滑动恢复
+    var navCompact by remember { mutableStateOf(false) }
+    val navScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                when {
+                    available.y < -8f -> navCompact = true
+                    available.y > 8f -> navCompact = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -94,12 +117,18 @@ fun MyApplicationApp() {
         bottomBar = {
             AppNavigationBar(
                 currentDestination = appState.currentDestination.value,
-                onNavigateTo = { appState.navigateTo(it) }
+                onNavigateTo = { appState.navigateTo(it) },
+                onSearchClick = {
+                    appState.navigateTo(AppDestinations.HOME)
+                    SearchTrigger.request()
+                },
+                compact = navCompact
             )
         }
-    ) {
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding).nestedScroll(navScrollConnection)) {
         when (appState.currentDestination.value) {
-            AppDestinations.HOME -> HomeScreen(
+            AppDestinations.HOME -> if (isMissAv) MissAvWebScreen() else HomeScreen(
                 onVideoClick = { video ->
                     val intent = Intent(context, VideoPlayerActivity::class.java)
                     intent.putExtra("video", video)
@@ -107,14 +136,13 @@ fun MyApplicationApp() {
                 }
             )
             AppDestinations.FAVORITES -> FavoritesScreen(
-                modifier = Modifier.padding(it),
                 onVideoClick = { video ->
                     val intent = Intent(context, VideoPlayerActivity::class.java)
                     intent.putExtra("video", video)
                     context.startActivity(intent)
                 }
             )
-            AppDestinations.SEARCH -> AllVideo(
+            AppDestinations.SEARCH -> if (isMissAv) MissAvWebScreen() else AllVideo(
                 onNavigateToCategory = { title, href ->
                     val intent = Intent(context, CategoryActivity::class.java)
                     intent.putExtra("categoryTitle", title)
@@ -156,6 +184,7 @@ fun MyApplicationApp() {
             else -> {
                 appState.navigateTo(AppDestinations.HOME)
             }
+        }
         }
     }
 }

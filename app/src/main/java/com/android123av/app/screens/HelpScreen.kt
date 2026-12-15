@@ -117,7 +117,7 @@ fun HelpScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clickable { onNavigateToFeedback() },
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
                 )
             ) {
                 Row(
@@ -167,7 +167,7 @@ fun FAQCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
         )
     ) {
         Column(

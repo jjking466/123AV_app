@@ -33,6 +33,12 @@ object SiteManager {
             baseUrl = "https://123av.com",
             description = "主站点",
             isDefault = true
+        ),
+        VideoSite(
+            id = "missav_ws",
+            name = "MissAV",
+            baseUrl = "https://missav.ws",
+            description = "MissAV（网页版）"
         )
         // 1av.to 已变为迁移公告页（无视频列表），2026-12 移除；
         // 已保存旧站点 ID 的用户经 loadSelectedSite 回退到默认站。
@@ -98,6 +104,8 @@ object SiteManager {
     fun getCurrentSiteId(): String {
         return _selectedSite.value.id
     }
+
+    fun isMissAv(): Boolean = _selectedSite.value.id == "missav_ws"
 
     fun getCurrentSiteName(): String {
         return _selectedSite.value.name

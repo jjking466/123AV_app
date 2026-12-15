@@ -40,6 +40,7 @@ import com.android123av.app.models.ActressDetail
 import com.android123av.app.models.ViewMode
 import com.android123av.app.models.SortOption
 import com.android123av.app.network.fetchVideosDataWithResponse
+import com.android123av.app.network.fetchVideosPage20
 import com.android123av.app.network.parseVideosFromHtml
 import com.android123av.app.network.fetchActresses
 import com.android123av.app.network.fetchSeries
@@ -234,9 +235,7 @@ fun CategoryScreen(
                         categoryHref.substringAfterLast("/studios/").substringBefore("?")
                     }
                     val studioName = studioId.replace("-", " ")
-                    val (newVideos, info) = parseVideosFromHtml(
-                        fetchVideosDataWithResponse(url, currentPage).second
-                    )
+                    val (newVideos, info) = fetchVideosPage20(url, currentPage)
                     videos = newVideos
                     actresses = emptyList()
                     series = emptyList()
@@ -262,9 +261,7 @@ fun CategoryScreen(
                     studios = emptyList()
                     info
                 } else {
-                    val (newVideos, info) = parseVideosFromHtml(
-                        fetchVideosDataWithResponse(url, currentPage).second
-                    )
+                    val (newVideos, info) = fetchVideosPage20(url, currentPage)
                     videos = newVideos
                     actresses = emptyList()
                     series = emptyList()

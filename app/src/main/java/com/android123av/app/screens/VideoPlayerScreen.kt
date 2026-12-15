@@ -78,6 +78,9 @@ import coil.compose.AsyncImage
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import com.android123av.app.ui.glassCard
+import com.android123av.app.ui.GlassCard
+import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.glassCapsule
 import com.android123av.app.ui.GlassColors
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.ui.draw.clip
@@ -3040,8 +3043,10 @@ private fun VideoInfoSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp)
         ) {
@@ -3150,11 +3155,9 @@ private fun VideoInfoSection(
             }
         }
 
+        }
         if (videoDetails.releaseDate.isNotBlank()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = AlphaLow)
-            ) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -3176,10 +3179,7 @@ private fun VideoInfoSection(
         }
 
         if (videoParts.size > 1) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = AlphaLow)
-            ) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp)
                 ) {
@@ -3208,36 +3208,20 @@ private fun VideoInfoSection(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         videoParts.forEachIndexed { index, part ->
-                            FilterChip(
+GlassChip(
+                                text = part.name,
                                 selected = selectedPartIndex == index,
                                 onClick = { onPartSelected(index) },
-                                label = {
-                                    Text(
-                                        text = part.name,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
                                 leadingIcon = if (selectedPartIndex == index) {
                                     {
                                         Icon(
                                             imageVector = Icons.Default.Check,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(16.dp),
+                                            tint = Color.White
                                         )
                                     }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = Color.White.copy(alpha = 0.45f),
-                                    selectedContainerColor = Color(0xFFE85A83).copy(alpha = 0.92f),
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selectedPartIndex == index,
-                                    borderColor = Color.White.copy(alpha = 0.6f),
-                                    selectedBorderColor = Color.White.copy(alpha = 0.8f)
-                                )
+                                } else null
                             )
                         }
                     }
@@ -3245,6 +3229,7 @@ private fun VideoInfoSection(
             }
         }
 
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp)
         ) {
@@ -3298,22 +3283,25 @@ private fun VideoInfoSection(
                             onFavouriteToggle()
                         },
                         enabled = !isTogglingFavourite,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (isFavourite) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+                            containerColor = if (isFavourite) GlassColors.Accent.copy(alpha = 0.88f)
+                            else GlassColors.Accent.copy(alpha = 0.30f),
+                            contentColor = if (isFavourite) Color.White else GlassColors.AccentDeep
                         )
                     ) {
                         Icon(
                             imageVector = if (isFavourite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
-                            tint = if (isFavourite) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                            tint = if (isFavourite) Color.White else GlassColors.AccentDeep
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isFavourite) "已收藏" else "收藏",
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isFavourite) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                            color = if (isFavourite) Color.White else GlassColors.AccentDeep
                         )
                     }
 
@@ -3357,7 +3345,13 @@ private fun VideoInfoSection(
                             )
                         },
                         enabled = isButtonEnabled,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).height(50.dp).glassCapsule(),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = null
                     ) {
                         Icon(
                             imageVector = buttonIcon,
@@ -3372,6 +3366,7 @@ private fun VideoInfoSection(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -3703,7 +3698,8 @@ private fun InfoSection(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             items.forEach { (itemText, itemHref) ->
-                SuggestionChip(
+GlassChip(
+                    text = itemText,
                     onClick = {
                         if (itemHref.isNotBlank()) {
                             navigateToCategory(
@@ -3712,20 +3708,7 @@ private fun InfoSection(
                                 title = itemText
                             )
                         }
-                    },
-                    label = {
-                        Text(
-                            text = itemText,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = SuggestionChipDefaults.suggestionChipColors(
-                        containerColor = Color.White.copy(alpha = 0.45f)
-                    ),
-                    border = SuggestionChipDefaults.suggestionChipBorder(
-                        enabled = true,
-                        borderColor = Color.White.copy(alpha = 0.6f)
-                    )
+                    }
                 )
             }
         }

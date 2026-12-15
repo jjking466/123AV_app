@@ -35,25 +35,14 @@ fun VideoItem(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     
-    Card(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .glassCard()
+            .glassCard(20.dp)
             .clickable {
                 HapticUtils.vibrateClick(context)
                 onClick()
             }
-            .shadow(
-                elevation = 4.dp,
-                shape = RoundedCornerShape(16.dp),
-                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-            ),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.Transparent
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column {
             Box(
@@ -137,25 +126,14 @@ fun ActressCard(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     
-    Card(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .glassCard()
+            .glassCard(20.dp)
             .clickable {
                 HapticUtils.vibrateClick(context)
                 onClick()
             }
-            .shadow(
-                elevation = 4.dp,
-                shape = RoundedCornerShape(16.dp),
-                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-            ),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.Transparent
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column {
             Box(
@@ -222,19 +200,14 @@ fun VideoCardGridItem(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     
-    Card(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .glassCard()
+            .glassCard(20.dp)
             .clickable {
                 HapticUtils.vibrateClick(context)
                 onClick()
-            },
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.Transparent
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            }
     ) {
         Column {
             Box(
@@ -288,12 +261,8 @@ fun VideoCardGridItem(
 fun ShimmerVideoCard(
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth().glassCard(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.Transparent
-        )
+    Box(
+        modifier = modifier.fillMaxWidth().glassCard(20.dp)
     ) {
         Column {
             Box(
@@ -347,19 +316,14 @@ fun SeriesCard(
                 ),
         modifier = modifier
     ) {
-        Card(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassCard()
+                .glassCard(20.dp)
                 .clickable {
                     HapticUtils.vibrateClick(context)
                     onClick()
-                },
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.Transparent
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                }
         ) {
             Row(
                 modifier = Modifier

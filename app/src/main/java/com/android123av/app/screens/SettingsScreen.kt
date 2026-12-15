@@ -7,7 +7,24 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState as rememberHScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import com.android123av.app.state.BackgroundManager
+import com.android123av.app.state.BackgroundMode
+import com.android123av.app.ui.GlassCard
+import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.glassCapsule
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -138,6 +155,17 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
+                text = "背景",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            BackgroundSettingsSection()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
                 text = "权限",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -199,13 +227,10 @@ fun SettingsScreen(
             )
 
             // 返回自动小窗播放开关
-            Card(
+            GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-                )
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -282,6 +307,208 @@ fun SettingsScreen(
     }
 }
 
+/** 背景设置：流动颜色（预设/自选）/ 自定义图片 / 默认渐变，含预览。 */
+@Composable
+fun BackgroundSettingsSection() {
+    val config by BackgroundManager.config.collectAsState()
+    val scope = rememberCoroutineScope()
+    var selectedSlot by remember { mutableIntStateOf(0) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) { BackgroundManager.setImageFromUri(uri) }
+            }
+        }
+    }
+
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 预览：当前背景透过玻璃卡的效果
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(96.dp)
+                    .glassCapsule(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = when (config.mode) {
+                        BackgroundMode.FLOW -> "流动颜色预览"
+                        BackgroundMode.IMAGE -> "自定义图片预览"
+                        BackgroundMode.SOLID -> "默认渐变预览"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "玻璃模糊",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${config.blurDp.toInt()}dp",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = config.blurDp,
+                    onValueChange = { BackgroundManager.setBlurDp(it) },
+                    valueRange = 0f..30f,
+                    steps = 29
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip(
+                    text = "流动颜色",
+                    selected = config.mode == BackgroundMode.FLOW,
+                    onClick = { BackgroundManager.setMode(BackgroundMode.FLOW) }
+                )
+                GlassChip(
+                    text = "自定义图片",
+                    selected = config.mode == BackgroundMode.IMAGE,
+                    onClick = {
+                        if (config.imagePath != null) {
+                            BackgroundManager.setMode(BackgroundMode.IMAGE)
+                        } else {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    }
+                )
+                GlassChip(
+                    text = "默认渐变",
+                    selected = config.mode == BackgroundMode.SOLID,
+                    onClick = { BackgroundManager.setMode(BackgroundMode.SOLID) }
+                )
+            }
+
+            Text(
+                text = "流动配色",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberHScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BackgroundManager.PRESETS.forEach { preset ->
+                    val selected = config.mode == BackgroundMode.FLOW &&
+                        config.presetId == preset.id
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(preset.colors.map { Color(it) })
+                                )
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else Color.White.copy(alpha = 0.7f),
+                                    shape = CircleShape
+                                )
+                                .clickable { BackgroundManager.setPreset(preset.id) }
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(preset.name, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            Text(
+                text = "自选流动颜色（点选槽位后选色）",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                config.customColors.forEachIndexed { index, colorValue ->
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(colorValue))
+                            .border(
+                                width = if (selectedSlot == index &&
+                                    config.presetId == BackgroundManager.CUSTOM_PRESET_ID
+                                ) 3.dp else 1.dp,
+                                color = if (selectedSlot == index)
+                                    MaterialTheme.colorScheme.primary
+                                else Color.White.copy(alpha = 0.7f),
+                                shape = CircleShape
+                            )
+                            .clickable { selectedSlot = index },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberHScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BackgroundManager.PALETTE.forEach { colorValue ->
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(colorValue))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                            .clickable {
+                                BackgroundManager.setCustomColor(selectedSlot, colorValue)
+                            }
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip(
+                    text = if (config.imagePath != null) "更换背景图片" else "从相册选择图片",
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
+                if (config.imagePath != null) {
+                    GlassChip(
+                        text = "移除图片",
+                        onClick = { BackgroundManager.clearImage() }
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun checkStoragePermission(context: android.content.Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
@@ -323,17 +550,11 @@ fun SettingsItem(
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
     }
 
-    Card(
+    GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .then(
-                if (enabled) Modifier.clickable { onClick() }
-                else Modifier
-            ),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-        )
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        onClick = if (enabled) onClick else null
     ) {
         Row(
             modifier = Modifier
@@ -601,13 +822,10 @@ fun DynamicColorSettingItem(
     onToggle: (Boolean) -> Unit,
     onCustomColorClick: () -> Unit
 ) {
-    Card(
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-        )
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Column(
             modifier = Modifier
@@ -669,7 +887,7 @@ fun DynamicColorSettingItem(
                         modifier = Modifier
                             .clickable { onCustomColorClick() },
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
                         )
                     ) {
                         Row(

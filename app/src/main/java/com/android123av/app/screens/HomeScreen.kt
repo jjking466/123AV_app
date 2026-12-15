@@ -85,6 +85,15 @@ import com.android123av.app.components.*
 import com.android123av.app.models.Video
 import com.android123av.app.models.ViewMode
 import com.android123av.app.network.fetchVideosDataWithResponse
+import com.android123av.app.network.fetchVideosPage20
+import com.android123av.app.state.SearchTrigger
+import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.GlassColors
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.android123av.app.R
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import com.android123av.app.network.parseVideosFromHtml
 import com.android123av.app.network.searchVideos
 import com.android123av.app.network.SiteManager
@@ -137,6 +146,11 @@ fun HomeScreen(
     var isHistoryExpanded by remember { mutableStateOf(false) }
 
     val searchHistory by remember { derivedStateOf { SearchHistoryManager.searchHistory } }
+
+    val searchTriggerCount = SearchTrigger.count
+    LaunchedEffect(searchTriggerCount) {
+        if (searchTriggerCount > 0) showSearchDialog = true
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
@@ -223,9 +237,7 @@ fun HomeScreen(
         scrollToTop()
         try {
             val categoryUrl = getCategoryUrl(selectedCategory)
-            val (newVideos, paginationInfo) = parseVideosFromHtml(
-                fetchVideosDataWithResponse(categoryUrl, currentPage).second
-            )
+            val (newVideos, paginationInfo) = fetchVideosPage20(categoryUrl, currentPage)
             videos = newVideos
             hasNextPage = paginationInfo.hasNextPage
             hasPrevPage = paginationInfo.hasPrevPage
@@ -249,27 +261,13 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
+                        Image(
+                            painter = painterResource(R.drawable.app_logo),
+                            contentDescription = "123AV",
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(
-                                            Color(0xFFE85A83),
-                                            Color(0xFFE85A83).copy(alpha = 0.7f)
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
                         Column {
                             Row {
                                 Text(
@@ -284,11 +282,7 @@ fun HomeScreen(
                                     color = Color(0xFFE85A83)
                                 )
                             }
-                            Text(
-                                text = "精选视频",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            HomeClock()
                         }
                     }
                 },
@@ -313,7 +307,7 @@ fun HomeScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
                 )
             )
         }
@@ -721,44 +715,10 @@ private fun SortOptionsBar(
             ) {
                 SortOption.entries.forEach { sortOption ->
                     val isSelected = sortOption == selectedSortOption
-                    FilterChip(
+GlassChip(
+                        text = sortOption.displayName,
                         selected = isSelected,
-                        onClick = { onSortOptionSelected(sortOption) },
-                        label = {
-                            Text(
-                                text = sortOption.displayName,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = when (sortOption) {
-                                    SortOption.RELEASE_DATE -> if (isSelected) Icons.Filled.DateRange else Icons.Outlined.DateRange
-                                    SortOption.RECENT_UPDATE -> if (isSelected) Icons.Filled.KeyboardArrowUp else Icons.Outlined.KeyboardArrowUp
-                                    SortOption.TRENDING -> if (isSelected) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Outlined.TrendingUp
-                                    SortOption.MOST_FAVOURITE -> if (isSelected) Icons.Filled.Star else Icons.Outlined.Star
-                                    SortOption.MOST_VIEWED_TODAY -> if (isSelected) Icons.Filled.Visibility else Icons.Outlined.Visibility
-                                    SortOption.MOST_VIEWED_WEEK -> if (isSelected) Icons.Filled.Visibility else Icons.Outlined.Visibility
-                                    SortOption.MOST_VIEWED_MONTH -> if (isSelected) Icons.Filled.Visibility else Icons.Outlined.Visibility
-                                    SortOption.MOST_VIEWED -> if (isSelected) Icons.Filled.Visibility else Icons.Outlined.Visibility
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        modifier = Modifier.height(36.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.White.copy(alpha = 0.45f),
-                            selectedContainerColor = Color(0xFFE85A83).copy(alpha = 0.92f),
-                            selectedLabelColor = Color.White,
-                            selectedLeadingIconColor = Color.White
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = Color.White.copy(alpha = 0.6f),
-                            selectedBorderColor = Color.White.copy(alpha = 0.8f)
-                        )
+                        onClick = { onSortOptionSelected(sortOption) }
                     )
                 }
             }
@@ -840,7 +800,7 @@ private fun SearchDialog(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.26f)
                         ),
                         elevation = CardDefaults.cardElevation(
                             defaultElevation = 2.dp,
@@ -1274,7 +1234,7 @@ private fun SearchDialog(
                                 ) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
                                         Row(
@@ -1544,4 +1504,33 @@ private fun PageSelectorDialog(
             }
         }
     )
+}
+
+/** 首页标题区实时时钟：HH:mm，每分钟更新，小时粉色、分钟深色。 */
+@Composable
+private fun HomeClock() {
+    var time by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            time = LocalTime.now()
+            val millisToNextMinute = (60 - time.second) * 1000L - time.nano / 1_000_000
+            delay(millisToNextMinute.coerceAtLeast(1000L))
+        }
+    }
+    val hour = time.format(DateTimeFormatter.ofPattern("HH"))
+    val minute = time.format(DateTimeFormatter.ofPattern("mm"))
+    Row {
+        Text(
+            text = "$hour:",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = GlassColors.Accent
+        )
+        Text(
+            text = minute,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
 }

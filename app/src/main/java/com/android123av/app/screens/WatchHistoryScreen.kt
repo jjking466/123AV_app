@@ -80,7 +80,7 @@ fun WatchHistoryScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
                 )
             )
         },
@@ -345,7 +345,7 @@ fun WatchHistoryItemCard(
                         defaultElevation = if (isDragging) 8.dp else 2.dp
                     ),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
                     )
                 ) {
                     Row(
