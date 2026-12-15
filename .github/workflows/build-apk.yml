@@ -73,6 +73,9 @@ jobs:
             echo "::warning::未配置完整的签名 Secrets，正在临时生成签名密钥。本次 APK 的签名与后续构建不一致，用户无法覆盖升级，只能卸载后重装；正式分发前请配置 RELEASE_KEYSTORE_BASE64、KEY_STORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD。"
             TEMP_PASSWORD="$(openssl rand -base64 24)"
             echo "::add-mask::$TEMP_PASSWORD"
+            # 仓库里跟踪了上游的 app/release.keystore（密码未知），keytool 无法
+            # 用新密码覆盖它，必须先删除再生成临时密钥。
+            rm -f app/release.keystore
             keytool -genkeypair -v \
               -keystore app/release.keystore \
               -alias 123av \
