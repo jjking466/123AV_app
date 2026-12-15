@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import com.android123av.app.models.Video
@@ -125,7 +126,7 @@ class VideoPlayerActivity : ComponentActivity() {
             }
             
             MyApplicationTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) {
+                Scaffold(modifier = Modifier.fillMaxSize(), containerColor = Color.Transparent) {
                     VideoPlayerScreen(
                         modifier = Modifier.padding(it),
                         video = video,

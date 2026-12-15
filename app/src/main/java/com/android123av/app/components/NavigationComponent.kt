@@ -1,7 +1,6 @@
 package com.android123av.app.components
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -31,7 +30,8 @@ import com.android123av.app.ui.glassNav
 
 /**
  * 悬浮大胶囊玻璃底栏 + 右侧独立圆形玻璃搜索按钮。
- * 向下滑动时 compact=true 收缩为紧凑小胶囊（只留图标），向上/顶部恢复。
+ * 图标放大、留白收紧；向下滑动时以单一进度缓动收缩为紧凑小胶囊（只留图标），
+ * 向上/顶部恢复。所有尺寸由同一 progress 插值，避免多动画不同步的跳变感。
  */
 @Composable
 fun AppNavigationBar(
@@ -41,21 +41,22 @@ fun AppNavigationBar(
     compact: Boolean = false
 ) {
     val dark = isSystemInDarkTheme()
-    val itemPaddingH by animateDpAsState(
-        if (compact) 12.dp else 18.dp, tween(280), label = "navPadH"
+    // 0 = 展开，1 = 收缩；统一缓动曲线驱动全部尺寸/透明度
+    val progress by animateFloatAsState(
+        targetValue = if (compact) 1f else 0f,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "navCompactProgress"
     )
-    val itemPaddingV by animateDpAsState(
-        if (compact) 6.dp else 8.dp, tween(280), label = "navPadV"
-    )
-    val iconSize by animateDpAsState(
-        if (compact) 20.dp else 23.dp, tween(280), label = "navIcon"
-    )
-    val searchSize by animateDpAsState(
-        if (compact) 46.dp else 58.dp, tween(280), label = "navSearch"
-    )
-    val labelAlpha by animateFloatAsState(
-        if (compact) 0f else 1f, tween(220), label = "navLabel"
-    )
+    fun lerpDp(from: Float, to: Float) = (from + (to - from) * progress).dp
+
+    val itemPaddingH = lerpDp(17f, 15f)
+    val itemPaddingV = lerpDp(5f, 8f)
+    val iconSize = lerpDp(27f, 23f)
+    val searchSize = lerpDp(60f, 50f)
+    val capsulePaddingH = lerpDp(6f, 5f)
+    val capsulePaddingV = lerpDp(4f, 4f)
+    val labelHeight = lerpDp(15f, 0f)
+    val labelAlpha = (1f - progress * 1.6f).coerceIn(0f, 1f)
 
     Box(
         modifier = Modifier
@@ -64,25 +65,24 @@ fun AppNavigationBar(
                 Brush.verticalGradient(
                     listOf(
                         Color.Transparent,
-                        if (dark) Color.Black.copy(alpha = 0.45f)
-                        else Color.White.copy(alpha = 0.45f)
+                        if (dark) Color.Black.copy(alpha = 0.40f)
+                        else Color.White.copy(alpha = 0.40f)
                     )
                 )
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .glassNav()
-                    .animateContentSize(tween(280))
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = capsulePaddingH, vertical = capsulePaddingV),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf(
@@ -117,13 +117,17 @@ fun AppNavigationBar(
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(iconSize)
                         )
-                        if (!compact) {
+                        Box(
+                            modifier = Modifier.height(labelHeight),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 destination.label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) Color.White
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                                 modifier = Modifier.graphicsLayer { alpha = labelAlpha }
                             )
                         }

@@ -21,7 +21,13 @@ import com.android123av.app.state.BackgroundManager
 import com.android123av.app.state.BackgroundMode
 import com.android123av.app.ui.GlassCard
 import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.SearchGlassPanel
 import com.android123av.app.ui.glassCapsule
+import com.android123av.app.ui.glassSurface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -324,6 +330,16 @@ fun BackgroundSettingsSection() {
         }
     }
 
+    val searchPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) { BackgroundManager.setSearchImageFromUri(uri) }
+            }
+        }
+    }
+
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -505,6 +521,127 @@ fun BackgroundSettingsSection() {
                     )
                 }
             }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+            )
+
+            Text(
+                text = "搜索页",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // 实时预览：与真实搜索弹层同一玻璃面板
+            SearchGlassPanel(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(118.dp),
+                cornerRadius = 24.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "搜索视频",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "输入关键词搜索...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "搜索页透明度",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${(config.searchOpacity * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = config.searchOpacity,
+                    onValueChange = { BackgroundManager.setSearchOpacity(it) },
+                    valueRange = 0.2f..1f,
+                    steps = 15
+                )
+                Text(
+                    text = "数值越大搜索页越不透明、文字越清晰；越小越透出背景氛围",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip(
+                    text = if (config.searchImagePath != null) "更换搜索页背景图" else "选择搜索页背景图",
+                    selected = config.searchImagePath != null,
+                    onClick = {
+                        searchPhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
+                if (config.searchImagePath != null) {
+                    GlassChip(
+                        text = "移除",
+                        onClick = { BackgroundManager.clearSearchImage() }
+                    )
+                }
+            }
+            Text(
+                text = if (config.searchImagePath != null)
+                    "已设置搜索页专属背景图，移除后回退默认玻璃"
+                else
+                    "未设置时搜索页跟随全局背景氛围",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+            )
         }
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -76,7 +77,7 @@ fun GlassBackground(modifier: Modifier = Modifier, content: @Composable () -> Un
 }
 
 @Composable
-private fun BackgroundLayer(config: BackgroundConfig) {
+fun BackgroundLayer(config: BackgroundConfig) {
     val dark = isSystemInDarkTheme()
     when (config.mode) {
         BackgroundMode.IMAGE -> {
@@ -331,5 +332,98 @@ fun GlassButton(
                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
             )
         }
+    }
+}
+
+/**
+ * 搜索页玻璃弹层：半透明玻璃面板，透出下层氛围。
+ * - 设置了搜索页背景图片时：图片铺满（模糊强度随全局玻璃模糊设置）+ 遮罩；
+ * - 未设置时：渲染全局背景（流动颜色/图片/渐变）作为氛围层；
+ * - 搜索页透明度设置控制遮罩浓度（越大越不透明、文字越清晰）。
+ */
+@Composable
+fun SearchGlassPanel(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 28.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val config by BackgroundManager.config.collectAsState()
+    val dark = isSystemInDarkTheme()
+    val shape = RoundedCornerShape(cornerRadius)
+    val opacity = config.searchOpacity.coerceIn(0.2f, 1f)
+    val highlight = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.55f else 0.95f),
+            Color.White.copy(alpha = 0.18f),
+            Color.White.copy(alpha = if (dark) 0.32f else 0.55f)
+        )
+    )
+    Box(
+        modifier = modifier
+            .shadow(
+                14.dp, shape,
+                ambientColor = GlassColors.Accent.copy(alpha = 0.18f),
+                spotColor = GlassColors.Accent.copy(alpha = 0.18f)
+            )
+            .clip(shape)
+    ) {
+        val searchImage = config.searchImagePath?.takeIf { File(it).exists() }
+        if (searchImage != null) {
+            var imageModifier = Modifier.fillMaxSize().scale(1.12f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                imageModifier = imageModifier.blur(config.blurDp.dp)
+            }
+            AsyncImage(
+                model = File(searchImage),
+                contentDescription = null,
+                modifier = imageModifier,
+                contentScale = ContentScale.Crop
+            )
+            // 遮罩浓度随透明度设置：低透明度时图片更鲜明，高时更易读
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        if (dark) listOf(
+                            Color.Black.copy(alpha = 0.18f + opacity * 0.52f),
+                            Color.Black.copy(alpha = 0.28f + opacity * 0.52f)
+                        ) else listOf(
+                            Color.White.copy(alpha = 0.10f + opacity * 0.58f),
+                            Color.White.copy(alpha = 0.20f + opacity * 0.58f)
+                        )
+                    )
+                )
+            )
+        } else {
+            // 跟随全局背景氛围
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.92f }) {
+                BackgroundLayer(config)
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        if (dark) listOf(
+                            Color(0xFF241C2A).copy(alpha = opacity * 0.78f),
+                            Color(0xFF1B1620).copy(alpha = opacity * 0.86f)
+                        ) else listOf(
+                            Color.White.copy(alpha = opacity * 0.72f),
+                            Color(0xFFFFF3F0).copy(alpha = opacity * 0.80f)
+                        )
+                    )
+                )
+            )
+        }
+        // 顶部高光
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (dark) 0.14f else 0.30f),
+                        Color.White.copy(alpha = 0f)
+                    )
+                )
+            )
+        )
+        Box(Modifier.fillMaxSize().border(1.dp, highlight, shape))
+        content()
     }
 }

@@ -97,19 +97,35 @@ fun MyApplicationApp() {
 
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    // 向下滑动收缩底栏，向上滑动恢复
+    // 向下滑动收缩底栏，向上滑动恢复。
+    // 累计位移超过阈值才切换（防抖），避免滑动中反复跳变；切换后清零重新累计。
     var navCompact by remember { mutableStateOf(false) }
     val navScrollConnection = remember {
         object : NestedScrollConnection {
+            private var accumulated = 0f
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                // 方向反转时重新累计，避免来回小幅滑动误触发
+                if ((dy < 0 && accumulated > 0) || (dy > 0 && accumulated < 0)) {
+                    accumulated = 0f
+                }
+                accumulated += dy
                 when {
-                    available.y < -8f -> navCompact = true
-                    available.y > 8f -> navCompact = false
+                    accumulated < -140f && !navCompact -> {
+                        navCompact = true
+                        accumulated = 0f
+                    }
+                    accumulated > 140f && navCompact -> {
+                        navCompact = false
+                        accumulated = 0f
+                    }
                 }
                 return Offset.Zero
             }
         }
     }
+    // 切换页面时恢复展开
+    LaunchedEffect(appState.currentDestination.value) { navCompact = false }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -128,7 +144,7 @@ fun MyApplicationApp() {
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).nestedScroll(navScrollConnection)) {
         when (appState.currentDestination.value) {
-            AppDestinations.HOME -> if (isMissAv) MissAvWebScreen() else HomeScreen(
+            AppDestinations.HOME -> if (isMissAv) MissAvNativeScreen() else HomeScreen(
                 onVideoClick = { video ->
                     val intent = Intent(context, VideoPlayerActivity::class.java)
                     intent.putExtra("video", video)
@@ -142,7 +158,7 @@ fun MyApplicationApp() {
                     context.startActivity(intent)
                 }
             )
-            AppDestinations.SEARCH -> if (isMissAv) MissAvWebScreen() else AllVideo(
+            AppDestinations.SEARCH -> if (isMissAv) MissAvNativeScreen() else AllVideo(
                 onNavigateToCategory = { title, href ->
                     val intent = Intent(context, CategoryActivity::class.java)
                     intent.putExtra("categoryTitle", title)

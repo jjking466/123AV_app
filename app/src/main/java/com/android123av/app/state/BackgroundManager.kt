@@ -23,7 +23,11 @@ data class BackgroundConfig(
     val customColors: List<Long> = listOf(0xFFFF8FAB, 0xFFB388FF, 0xFF82B1FF),
     val imagePath: String? = null,
     /** 玻璃模糊强度 0-30dp。 */
-    val blurDp: Float = 16f
+    val blurDp: Float = 16f,
+    /** 搜索页弹层玻璃不透明度 0.2-1.0（越大越不透明）。 */
+    val searchOpacity: Float = 0.82f,
+    /** 搜索页自定义背景图片路径；null 时跟随全局背景氛围。 */
+    val searchImagePath: String? = null
 ) {
     /** 当前生效的流动颜色（自定义或预设）。 */
     fun flowColors(): List<Long> =
@@ -74,12 +78,16 @@ object BackgroundManager {
             ?: BackgroundConfig().customColors
         val imagePath = p.getString("image_path", null)
             ?.takeIf { File(it).exists() }
+        val searchImagePath = p.getString("search_image_path", null)
+            ?.takeIf { File(it).exists() }
         _config.value = BackgroundConfig(
             mode = if (mode == BackgroundMode.IMAGE && imagePath == null) BackgroundMode.FLOW else mode,
             presetId = p.getString("preset_id", "sakura") ?: "sakura",
             customColors = custom,
             imagePath = imagePath,
-            blurDp = p.getFloat("blur_dp", 16f).coerceIn(0f, 30f)
+            blurDp = p.getFloat("blur_dp", 16f).coerceIn(0f, 30f),
+            searchOpacity = p.getFloat("search_opacity", 0.82f).coerceIn(0.2f, 1f),
+            searchImagePath = searchImagePath
         )
     }
 
@@ -91,12 +99,20 @@ object BackgroundManager {
             putString("custom_colors", c.customColors.joinToString(","))
             putString("image_path", c.imagePath)
             putFloat("blur_dp", c.blurDp)
+            putFloat("search_opacity", c.searchOpacity)
+            putString("search_image_path", c.searchImagePath)
             apply()
         }
     }
 
     fun setBlurDp(value: Float) {
         _config.value = _config.value.copy(blurDp = value.coerceIn(0f, 30f))
+        persist()
+    }
+
+    /** 搜索页弹层不透明度 0.2-1.0。 */
+    fun setSearchOpacity(value: Float) {
+        _config.value = _config.value.copy(searchOpacity = value.coerceIn(0.2f, 1f))
         persist()
     }
 
@@ -127,11 +143,36 @@ object BackgroundManager {
      * 成功后切换为图片背景。应在 IO 线程调用。
      */
     fun setImageFromUri(uri: Uri): Boolean {
-        val ctx = appContext ?: return false
+        val dest = saveImageFromUri(uri, "custom_bg.jpg") ?: return false
+        _config.value = _config.value.copy(
+            mode = BackgroundMode.IMAGE,
+            imagePath = dest.absolutePath
+        )
+        persist()
+        return true
+    }
+
+    /** 设置搜索页自定义背景图片（不影响全局背景模式）。应在 IO 线程调用。 */
+    fun setSearchImageFromUri(uri: Uri): Boolean {
+        val dest = saveImageFromUri(uri, "search_bg.jpg") ?: return false
+        _config.value = _config.value.copy(searchImagePath = dest.absolutePath)
+        persist()
+        return true
+    }
+
+    /** 移除搜索页背景图片，回退跟随全局背景氛围的默认玻璃。 */
+    fun clearSearchImage() {
+        _config.value.searchImagePath?.let { runCatching { File(it).delete() } }
+        _config.value = _config.value.copy(searchImagePath = null)
+        persist()
+    }
+
+    private fun saveImageFromUri(uri: Uri, fileName: String): File? {
+        val ctx = appContext ?: return null
         return try {
             val bitmap = ctx.contentResolver.openInputStream(uri)?.use { input ->
                 BitmapFactory.decodeStream(input)
-            } ?: return false
+            } ?: return null
             val maxSide = 1440
             val scale = maxOf(bitmap.width, bitmap.height).let {
                 if (it > maxSide) maxSide.toFloat() / it else 1f
@@ -145,20 +186,15 @@ object BackgroundManager {
                 )
             } else bitmap
             val dir = File(ctx.filesDir, "background").apply { mkdirs() }
-            val dest = File(dir, "custom_bg.jpg")
+            val dest = File(dir, fileName)
             FileOutputStream(dest).use { out ->
                 scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
             }
             if (scaled !== bitmap) scaled.recycle()
             bitmap.recycle()
-            _config.value = _config.value.copy(
-                mode = BackgroundMode.IMAGE,
-                imagePath = dest.absolutePath
-            )
-            persist()
-            true
+            dest
         } catch (e: Exception) {
-            false
+            null
         }
     }
 

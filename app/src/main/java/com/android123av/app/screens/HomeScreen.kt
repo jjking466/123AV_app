@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.text.KeyboardActions
@@ -88,6 +87,10 @@ import com.android123av.app.network.fetchVideosDataWithResponse
 import com.android123av.app.network.fetchVideosPage20
 import com.android123av.app.state.SearchTrigger
 import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.SearchGlassPanel
+import com.android123av.app.ui.glassCapsule
+import com.android123av.app.ui.glassCircle
+import com.android123av.app.ui.glassSurface
 import com.android123av.app.ui.GlassColors
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
@@ -130,7 +133,10 @@ fun HomeScreen(
     var hasPrevPage by remember { mutableStateOf(false) }
     var totalPages by remember { mutableIntStateOf(1) }
     var selectedCategory by remember { mutableStateOf("新发布") }
-    var viewMode by remember { mutableStateOf(ViewMode.LIST) }
+    // 默认双列网格；rememberSaveable 保证切站/重组后不回退单列
+    var viewMode by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(ViewMode.GRID)
+    }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var selectedSortOption by remember { mutableStateOf(SortOption.RELEASE_DATE) }
     var showSearchDialog by remember { mutableStateOf(false) }
@@ -149,7 +155,8 @@ fun HomeScreen(
 
     val searchTriggerCount = SearchTrigger.count
     LaunchedEffect(searchTriggerCount) {
-        if (searchTriggerCount > 0) showSearchDialog = true
+        // 一次性消费：切 Tab 返回首页时计数残留不会再次弹出搜索
+        if (SearchTrigger.consume()) showSearchDialog = true
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -287,15 +294,29 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showSearchDialog = true }) {
+                    // 与底部搜索圆钮一致：粉色半透明玻璃圆形按钮
+                    IconButton(
+                        onClick = { showSearchDialog = true },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .glassCircle(tint = GlassColors.Accent)
+                    ) {
                         Icon(
                             Icons.Default.Search,
                             contentDescription = "搜索",
+                            tint = GlassColors.AccentDeep,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    IconButton(onClick = {
-                        viewMode = if (viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
-                    }) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    IconButton(
+                        onClick = {
+                            viewMode = if (viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .glassCircle(tint = GlassColors.Accent)
+                    ) {
                         Icon(
                             imageVector = if (viewMode == ViewMode.LIST) {
                                 Icons.Default.Menu
@@ -303,11 +324,14 @@ fun HomeScreen(
                                 Icons.Default.Apps
                             },
                             contentDescription = "切换视图",
+                            tint = GlassColors.AccentDeep,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
+                    containerColor = Color.Transparent
                 )
             )
         }
@@ -766,13 +790,10 @@ private fun SearchDialog(
             dismissOnClickOutside = true,
             usePlatformDefaultWidth = false
         ), content = {
-            Surface(
+            SearchGlassPanel(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 850.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp
+                    .heightIn(max = 850.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -789,23 +810,32 @@ private fun SearchDialog(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .glassCircle()
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "关闭",
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.26f)
-                        ),
-                        elevation = CardDefaults.cardElevation(
-                            defaultElevation = 2.dp,
-                            pressedElevation = 4.dp
-                        )
+                    val searchIconModifier = Modifier
+                        .size(40.dp)
+                        .glassCircle(tint = if (isFocused) GlassColors.Accent else null)
+                    val clearIconModifier = Modifier
+                        .size(36.dp)
+                        .glassCircle()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(RoundedCornerShape(28.dp))
                     ) {
                         TextField(
                             value = query,
@@ -826,23 +856,14 @@ private fun SearchDialog(
                                 .onFocusChanged { onFocusChanged(it.isFocused) },
                             leadingIcon = {
                                 Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (isFocused) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                            } else {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                            }
-                                        ),
+                                    modifier = searchIconModifier,
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Default.Search,
                                         contentDescription = "搜索",
                                         tint = if (isFocused) {
-                                            MaterialTheme.colorScheme.primary
+                                            Color.White
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
@@ -852,21 +873,16 @@ private fun SearchDialog(
                             },
                             trailingIcon = {
                                 if (query.isNotEmpty()) {
-                                    AnimatedVisibility(visible = query.isNotEmpty()) {
-                                        IconButton(
-                                            onClick = onClear,
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Clear,
-                                                contentDescription = "清除",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
+                                    IconButton(
+                                        onClick = onClear,
+                                        modifier = clearIconModifier
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Clear,
+                                            contentDescription = "清除",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 } else if (isFocused) {
                                     Spacer(modifier = Modifier.width(48.dp))
@@ -921,15 +937,15 @@ private fun SearchDialog(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                Box(
+                                    modifier = Modifier
+                                        .glassCapsule(selected = true)
+                                        .padding(horizontal = 9.dp, vertical = 3.dp)
                                 ) {
                                     Text(
                                         text = "${searchHistory.size}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        color = Color.White
                                     )
                                 }
                             }
@@ -939,9 +955,13 @@ private fun SearchDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AnimatedVisibility(visible = isEditingHistory) {
-                                    TextButton(
-                                        onClick = onClearAllHistory,
-                                        modifier = Modifier.height(32.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .height(32.dp)
+                                            .glassCapsule()
+                                            .clickable { onClearAllHistory() }
+                                            .padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             Icons.Default.DeleteSweep,
@@ -959,13 +979,13 @@ private fun SearchDialog(
                                 }
 
                                 AnimatedVisibility(visible = !isEditingHistory && searchHistory.size > 6) {
-                                    Surface(
-                                        onClick = onToggleHistoryExpanded,
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    Box(
+                                        modifier = Modifier
+                                            .glassCapsule()
+                                            .clickable { onToggleHistoryExpanded() }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
@@ -988,17 +1008,13 @@ private fun SearchDialog(
                                     }
                                 }
 
-                                Surface(
-                                    onClick = onToggleEditMode,
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isEditingHistory) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .glassCapsule(selected = isEditingHistory)
+                                        .clickable { onToggleEditMode() }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -1010,7 +1026,7 @@ private fun SearchDialog(
                                             },
                                             contentDescription = if (isEditingHistory) "完成" else "编辑",
                                             tint = if (isEditingHistory) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                                Color.White
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
@@ -1020,7 +1036,7 @@ private fun SearchDialog(
                                             text = if (isEditingHistory) "完成" else "管理",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (isEditingHistory) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                                Color.White
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             }
@@ -1081,23 +1097,18 @@ private fun SearchDialog(
                                     }
                                 }
                                 
-                                Surface(
-                                    onClick = { onHistoryClick(historyItem) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                                    ),
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(32.dp)
+                                        .height(34.dp)
                                         .graphicsLayer {
                                             scaleX = scale
                                             scaleY = scale
                                             this.alpha = itemAlpha
                                             rotationZ = itemRotationZ
                                         }
+                                        .glassCapsule()
+                                        .clickable { onHistoryClick(historyItem) }
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1113,13 +1124,13 @@ private fun SearchDialog(
                                             Icon(
                                                 Icons.Default.History,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                tint = GlassColors.Accent,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
                                                 text = historyItem,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
@@ -1127,16 +1138,17 @@ private fun SearchDialog(
 
                                             if (isEditingHistory) {
                                                 Spacer(modifier = Modifier.width(8.dp))
-                                                Surface(
-                                                    onClick = { isDeleting = true },
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.errorContainer,
-                                                    modifier = Modifier.size(20.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .glassCircle(tint = MaterialTheme.colorScheme.error)
+                                                        .clickable { isDeleting = true },
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         Icons.Default.Close,
                                                         contentDescription = "删除",
-                                                        tint = MaterialTheme.colorScheme.error,
+                                                        tint = Color.White,
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                 }
@@ -1168,13 +1180,12 @@ private fun SearchDialog(
                                         Box(
                                             modifier = Modifier
                                                 .size(64.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                                .glassCircle(tint = GlassColors.Accent),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(32.dp),
-                                                color = MaterialTheme.colorScheme.primary,
+                                                color = Color.White,
                                                 strokeWidth = 3.dp
                                             )
                                         }
@@ -1196,10 +1207,10 @@ private fun SearchDialog(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.errorContainer,
-                                            modifier = Modifier.size(72.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(72.dp)
+                                                .glassCircle(tint = MaterialTheme.colorScheme.error)
                                         ) {
                                             Box(
                                                 contentAlignment = Alignment.Center,
@@ -1208,7 +1219,7 @@ private fun SearchDialog(
                                                 Icon(
                                                     Icons.Default.CloudOff,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error,
+                                                    tint = Color.White,
                                                     modifier = Modifier.size(36.dp)
                                                 )
                                             }
@@ -1232,13 +1243,13 @@ private fun SearchDialog(
                                 Column(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                                        shape = RoundedCornerShape(12.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .glassCapsule()
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -1297,10 +1308,10 @@ private fun SearchDialog(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(16.dp)
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier.size(80.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(80.dp)
+                                                .glassCircle()
                                         ) {
                                             Box(
                                                 contentAlignment = Alignment.Center,
@@ -1350,10 +1361,10 @@ private fun SearchPagination(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.padding(horizontal = 4.dp)
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 4.dp)
+                .glassCapsule()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1371,17 +1382,16 @@ private fun SearchPagination(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                Box(
                     modifier = Modifier
                         .padding(vertical = 4.dp)
+                        .glassCapsule(selected = true)
                         .clickable { showPageSelector = true }
                 ) {
                     Text(
                         text = "第 $currentPage / $totalPages 页",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = Color.White,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
@@ -1414,6 +1424,7 @@ private fun SearchPagination(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PageSelectorDialog(
     currentPage: Int,
@@ -1423,15 +1434,21 @@ private fun PageSelectorDialog(
 ) {
     var selectedPage by remember { mutableIntStateOf(currentPage) }
 
-    AlertDialog(
+    BasicAlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "选择页码",
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        SearchGlassPanel(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "选择页码",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(16.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1444,28 +1461,18 @@ private fun PageSelectorDialog(
                 ) {
                     items(totalPages) { page ->
                         val pageNumber = page + 1
-                        Surface(
-                            onClick = {
-                                selectedPage = pageNumber
-                                onPageSelected(pageNumber)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selectedPage == pageNumber) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (selectedPage == pageNumber) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                                }
-                            ),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(40.dp)
+                                .glassSurface(
+                                    RoundedCornerShape(14.dp),
+                                    tint = if (selectedPage == pageNumber) GlassColors.Accent else null
+                                )
+                                .clickable {
+                                    selectedPage = pageNumber
+                                    onPageSelected(pageNumber)
+                                }
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -1475,9 +1482,9 @@ private fun PageSelectorDialog(
                                     text = pageNumber.toString(),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (selectedPage == pageNumber) {
-                                        MaterialTheme.colorScheme.onPrimary
+                                        Color.White
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        MaterialTheme.colorScheme.onSurface
                                     },
                                     fontWeight = if (selectedPage == pageNumber) {
                                         FontWeight.Bold
@@ -1490,20 +1497,37 @@ private fun PageSelectorDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onPageSelected(selectedPage)
-            }) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .glassCapsule()
+                            .clickable { onDismiss() }
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        Text("取消", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .glassCapsule(selected = true)
+                            .clickable { onPageSelected(selectedPage) }
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            "确定",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 /** 首页标题区实时时钟：HH:mm，每分钟更新，小时粉色、分钟深色。 */
