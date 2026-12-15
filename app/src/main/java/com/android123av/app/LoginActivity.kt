@@ -281,8 +281,7 @@ fun LoginScreen(
 
 @Composable
 private fun BrandHeader() {
-    val currentSite by com.android123av.app.network.SiteManager.selectedSite.collectAsState()
-    val brandText = if (currentSite.id == "1av_to") "1AV" else "123AV"
+    val brandText = "123AV"
     val avColor = Color(0xFFE85A83)
     
     Column(

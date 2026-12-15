@@ -15,10 +15,10 @@ import com.android123av.app.models.*
 import com.android123av.app.constants.AppConstants
 import com.android123av.app.constants.NetworkConstants
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import kotlinx.coroutines.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -53,6 +53,189 @@ fun apiHeaders(referer: String = ""): okhttp3.Headers {
         .add("Origin", referer.removeSuffix("/"))
         .add("X-Requested-With", "XMLHttpRequest")
         .build()
+}
+
+/**
+ * 最近一次直连解析成功时的 embed URL。实测 m3u8 与分片请求必须带
+ * Referer（embed 域名）否则返回 403，播放器/下载请求需读取此值设置请求头。
+ */
+@Volatile
+private var lastStreamReferer: String? = null
+
+fun getStreamReferer(): String? = lastStreamReferer
+
+/** 详情页 player(JSON.parse(...)) 中内嵌的分集 embed 信息。 */
+data class PlayerEmbedPart(
+    val number: Int,
+    val name: String,
+    val url: String
+)
+
+/**
+ * 解析详情页 HTML 中 x-data="player(JSON.parse('[{...}]'), ...)" 内嵌的分集数组。
+ * 数组是 JS 单引号字符串字面量，内含 \u0022、\\/ 等转义，先做 JS 反转义再按 JSON 解析。
+ */
+fun parsePlayerEmbeds(html: String): List<PlayerEmbedPart> {
+    return try {
+        val marker = "player(JSON.parse('"
+        val markerDouble = "player(JSON.parse(\""
+        val startQuote: Int
+        val quote: Char
+        val idx = html.indexOf(marker)
+        if (idx >= 0) {
+            startQuote = idx + marker.length
+            quote = '\''
+        } else {
+            val idxDouble = html.indexOf(markerDouble)
+            if (idxDouble < 0) return emptyList()
+            startQuote = idxDouble + markerDouble.length
+            quote = '"'
+        }
+
+        val raw = StringBuilder()
+        var i = startQuote
+        while (i < html.length) {
+            val c = html[i]
+            if (c == '\\' && i + 1 < html.length) {
+                raw.append(c).append(html[i + 1])
+                i += 2
+                continue
+            }
+            if (c == quote) break
+            raw.append(c)
+            i++
+        }
+
+        val json = unescapeJsString(raw.toString())
+        val array = JsonParser.parseString(json).asJsonArray
+        array.mapNotNull { element ->
+            val obj = element.asJsonObject
+            val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            PlayerEmbedPart(
+                number = obj.get("number")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0,
+                name = obj.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: "",
+                url = url
+            )
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+/** JS 字符串反转义：处理 \uXXXX、\\、\/、\'、\"、\n、\t、\r。 */
+private fun unescapeJsString(s: String): String {
+    val out = StringBuilder(s.length)
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        if (c == '\\' && i + 1 < s.length) {
+            val next = s[i + 1]
+            if (next == 'u' && i + 5 < s.length) {
+                val code = s.substring(i + 2, i + 6).toIntOrNull(16)
+                if (code != null) {
+                    out.append(code.toChar())
+                    i += 6
+                    continue
+                }
+            }
+            out.append(
+                when (next) {
+                    'n' -> '\n'
+                    't' -> '\t'
+                    'r' -> '\r'
+                    else -> next
+                }
+            )
+            i += 2
+            continue
+        }
+        out.append(c)
+        i++
+    }
+    return out.toString()
+}
+
+/**
+ * 由分集 embed URL 直连解析 m3u8：GET {embed origin}/stream?id={/e/ 后的 hash}，
+ * 返回 JSON {"status":"ok","media":{"stream":"...m3u8"}}。embed 域名可能轮换，
+ * 一律从分集 URL 解析 origin，不硬编码。
+ */
+private fun resolveEmbedStreamUrl(embed: PlayerEmbedPart): String? {
+    return try {
+        val embedUrl = embed.url.toHttpUrlOrNull() ?: return null
+        val hash = embedUrl.pathSegments.lastOrNull { it.isNotBlank() } ?: return null
+        val streamApiUrl = embedUrl.newBuilder()
+            .encodedPath("/stream")
+            .query(null)
+            .addQueryParameter("id", hash)
+            .build()
+
+        val request = Request.Builder()
+            .url(streamApiUrl)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Referer", embed.url)
+            .build()
+
+        getOkHttpClient().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body?.string() ?: return null
+            val root = JsonParser.parseString(body).asJsonObject
+            if (root.get("status")?.asString != "ok") return null
+            val stream = root.getAsJsonObject("media")?.get("stream")?.asString
+            if (stream.isNullOrBlank() || !stream.startsWith("http")) return null
+            lastStreamReferer = embed.url
+            stream
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun fetchDetailHtml(videoId: String): String? {
+    return try {
+        val request = Request.Builder()
+            .url(SiteManager.buildZhUrl("v/$videoId"))
+            .headers(commonHeaders())
+            .build()
+        getOkHttpClient().newCall(request).execute().use { response ->
+            if (response.isSuccessful) response.body?.string() else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun selectEmbed(embeds: List<PlayerEmbedPart>, partIndex: Int): PlayerEmbedPart? =
+    embeds.firstOrNull { it.number == partIndex + 1 }
+        ?: embeds.getOrNull(partIndex)
+        ?: embeds.firstOrNull()
+
+/** 直连解析指定分集（0 起）的 m3u8，失败返回 null。阻塞调用，需在 IO 线程执行。 */
+fun fetchDirectStreamUrlSync(videoId: String, partIndex: Int = 0): String? {
+    if (videoId.isBlank() || videoId.startsWith("fav_")) return null
+    val html = fetchDetailHtml(videoId) ?: return null
+    val embed = selectEmbed(parsePlayerEmbeds(html), partIndex) ?: return null
+    return resolveEmbedStreamUrl(embed)
+}
+
+suspend fun fetchDirectVideoUrl(videoId: String, partIndex: Int = 0): String? =
+    withContext(Dispatchers.IO) { fetchDirectStreamUrlSync(videoId, partIndex) }
+
+/** 直连解析全部分集的 m3u8；任一分集成功才返回，否则空列表（由调用方回退 WebView）。 */
+fun fetchDirectVideoPartsSync(videoId: String): List<VideoPart> {
+    if (videoId.isBlank() || videoId.startsWith("fav_")) return emptyList()
+    val html = fetchDetailHtml(videoId) ?: return emptyList()
+    val embeds = parsePlayerEmbeds(html)
+    if (embeds.isEmpty()) return emptyList()
+    val parts = embeds.map { embed ->
+        VideoPart(
+            name = embed.name.ifBlank { embed.number.toString() },
+            url = resolveEmbedStreamUrl(embed)
+        )
+    }
+    return if (parts.any { !it.url.isNullOrBlank() }) parts else emptyList()
 }
 
 private val videoUrlCache = object : LinkedHashMap<String, CachedVideoUrl>(NetworkConstants.VIDEO_URL_CACHE_SIZE, 0.75f, true) {
@@ -110,12 +293,13 @@ fun warmupCache(context: android.content.Context, videoId: String) {
     }
 }
 
-suspend fun fetchVideoUrlParallel(context: android.content.Context, videoId: String, timeoutMs: Long = AppConstants.DEFAULT_TIMEOUT_MS): String? = withContext(Dispatchers.IO) {
+suspend fun fetchVideoUrlParallel(context: android.content.Context, videoId: String, timeoutMs: Long = AppConstants.DEFAULT_TIMEOUT_MS, partIndex: Int = 0): String? = withContext(Dispatchers.IO) {
     if (videoId.isBlank()) {
         return@withContext null
     }
 
-    val cachedUrl = getCachedVideoUrl(videoId)
+    val cacheKey = "$videoId#$partIndex"
+    val cachedUrl = getCachedVideoUrl(cacheKey)
     if (cachedUrl != null) {
         return@withContext cachedUrl
     }
@@ -132,106 +316,96 @@ suspend fun fetchVideoUrlParallel(context: android.content.Context, videoId: Str
                         null
                     } else {
                         try {
-                            fetchVideoUrlSync(videoId)
+                            fetchVideoUrlSync(videoId, partIndex)
                         } catch (e: Exception) {
                             null
                         }
                     }
                 }
 
+                // WebView 打开详情页默认播放第 1 集，仅 partIndex=0 时可用作回退
                 val webViewDeferred = async {
-                    try {
-                        fetchM3u8UrlWithWebViewFast(context, videoId)
-                    } catch (e: Exception) {
+                    if (partIndex != 0) {
                         null
+                    } else {
+                        try {
+                            fetchM3u8UrlWithWebViewFast(context, videoId)
+                        } catch (e: Exception) {
+                            null
+                        }
                     }
                 }
 
-                val result = try {
-                    select<Pair<String?, String?>> {
-                        httpDeferred.onAwait { httpResult ->
-                            Pair(httpResult, "HTTP")
-                        }
-                        webViewDeferred.onAwait { webViewResult ->
-                            Pair(webViewResult, "WebView")
-                        }
-                    }
-                } catch (e: Exception) {
-                    val httpResult = try { httpDeferred.await() } catch (e: Exception) { null }
-                    val webViewResult = try { webViewDeferred.await() } catch (e: Exception) { null }
-                    Pair(httpResult ?: webViewResult, "Fallback")
-                }
-
-                finalResult = result.first
+                // 直连优先：等 HTTP 结果，失败再用 WebView，避免先返回 null 的一方抢占结果
+                finalResult = httpDeferred.await() ?: webViewDeferred.await()
             }
         }
     } catch (e: TimeoutCancellationException) {
-        finalResult = tryFetchWithFallback(context, videoId, isFavorite)
+        finalResult = tryFetchWithFallback(context, videoId, isFavorite, partIndex)
     } catch (e: Exception) {
-        finalResult = tryFetchWithFallback(context, videoId, isFavorite)
+        finalResult = tryFetchWithFallback(context, videoId, isFavorite, partIndex)
     }
 
     finalResult?.let { url ->
-        cacheVideoUrl(videoId, url)
+        cacheVideoUrl(cacheKey, url)
     }
 
     finalResult
 }
 
-private suspend fun tryFetchWithFallback(context: android.content.Context, videoId: String, isFavorite: Boolean): String? {
+private suspend fun tryFetchWithFallback(context: android.content.Context, videoId: String, isFavorite: Boolean, partIndex: Int = 0): String? {
     return try {
         if (isFavorite) {
             fetchM3u8UrlWithWebView(context, videoId)
         } else {
-            fetchVideoUrlSync(videoId) ?: fetchM3u8UrlWithWebView(context, videoId)
+            fetchVideoUrlSync(videoId, partIndex)
+                ?: if (partIndex == 0) fetchM3u8UrlWithWebView(context, videoId) else null
         }
     } catch (e: Exception) {
         null
     }
 }
 
-private fun fetchVideoUrlSync(videoId: String): String? {
+/**
+ * 同步获取播放地址：优先直连解析详情页内嵌分集 embed 并请求 /stream，
+ * 失败再回退旧的 HTML 正则解析。阻塞调用，需在 IO 线程执行。
+ */
+fun fetchVideoUrlSync(videoId: String, partIndex: Int = 0): String? {
     if (videoId.isBlank() || videoId.startsWith("fav_")) {
         return null
     }
 
-    val videoDetailUrl = SiteManager.buildZhUrl("v/$videoId")
+    val html = fetchDetailHtml(videoId) ?: return null
 
-    val request = Request.Builder()
-        .url(videoDetailUrl)
-        .headers(commonHeaders())
-        .build()
+    val embed = selectEmbed(parsePlayerEmbeds(html), partIndex)
+    if (embed != null) {
+        resolveEmbedStreamUrl(embed)?.let { return it }
+    }
 
     return try {
-        val response = getOkHttpClient().newCall(request).execute()
-        if (response.isSuccessful) {
-            val html = response.body?.string() ?: ""
-            val doc = Jsoup.parse(html)
+        val doc = Jsoup.parse(html)
 
-            val videoElement = doc.selectFirst("video")
-            if (videoElement != null) {
-                val videoUrl = videoElement.attr("src")
-                if (videoUrl.isNotBlank()) {
-                    return videoUrl
-                }
+        val videoElement = doc.selectFirst("video")
+        if (videoElement != null) {
+            val videoUrl = videoElement.attr("src")
+            if (videoUrl.isNotBlank()) {
+                return videoUrl
             }
-
-            val scriptElements = doc.select("script")
-            for (script in scriptElements) {
-                val scriptContent = script.data()
-                if (scriptContent.contains(".m3u8") || scriptContent.contains("source")) {
-                    val urlPattern = """(https?:\/\/[^"]+\.m3u8[^"]*)"""
-                    val matchResult = Regex(urlPattern).find(scriptContent)
-                    if (matchResult != null) {
-                        return matchResult.groups[1]?.value
-                    }
-                }
-            }
-
-            null
-        } else {
-            null
         }
+
+        val scriptElements = doc.select("script")
+        for (script in scriptElements) {
+            val scriptContent = script.data()
+            if (scriptContent.contains(".m3u8") || scriptContent.contains("source")) {
+                val urlPattern = """(https?:\/\/[^"]+\.m3u8[^"]*)"""
+                val matchResult = Regex(urlPattern).find(scriptContent)
+                if (matchResult != null) {
+                    return matchResult.groups[1]?.value
+                }
+            }
+        }
+
+        null
     } catch (e: Exception) {
         null
     }
@@ -317,7 +491,22 @@ suspend fun fetchM3u8UrlWithWebViewFast(context: android.content.Context, videoI
     result.await()
 }
 
+/**
+ * 获取全部分集播放地址：优先直连解析（详情页内嵌 embed + /stream），
+ * 失败回退原有 WebView 逐集点击拦截。
+ */
 suspend fun fetchAllVideoParts(context: android.content.Context, videoId: String): List<VideoPart> = withContext(Dispatchers.IO) {
+    if (videoId.isBlank()) {
+        return@withContext emptyList()
+    }
+    val directParts = fetchDirectVideoPartsSync(videoId)
+    if (directParts.isNotEmpty()) {
+        return@withContext directParts
+    }
+    fetchAllVideoPartsWithWebView(context, videoId)
+}
+
+private suspend fun fetchAllVideoPartsWithWebView(context: android.content.Context, videoId: String): List<VideoPart> = withContext(Dispatchers.IO) {
     if (videoId.isBlank()) {
         return@withContext emptyList()
     }
@@ -850,54 +1039,8 @@ suspend fun fetchVideosData(url: String, page: Int = 1): List<Video> {
     return videos
 }
 
-suspend fun fetchVideoUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-    try {
-        if (videoId.isBlank() || videoId.startsWith("fav_")) {
-            return@withContext null
-        }
-
-        val videoDetailUrl = SiteManager.buildZhUrl("v/$videoId")
-
-        val request = Request.Builder()
-            .url(videoDetailUrl)
-            .headers(commonHeaders())
-            .build()
-
-        val response = getOkHttpClient().newCall(request).execute()
-
-        if (response.isSuccessful) {
-            val html = response.body?.string() ?: ""
-            val doc = Jsoup.parse(html)
-
-            val videoElement = doc.selectFirst("video")
-            if (videoElement != null) {
-                val videoUrl = videoElement.attr("src")
-                if (videoUrl.isNotBlank()) {
-                    return@withContext videoUrl
-                }
-            }
-
-            val iframeElement = doc.selectFirst("iframe[src*='video']")
-            if (iframeElement != null) {
-                return@withContext iframeElement.attr("src")
-            }
-
-            val scriptElements = doc.select("script")
-            for (script in scriptElements) {
-                val scriptContent = script.data()
-                if (scriptContent.contains("videoUrl") || scriptContent.contains("source")) {
-                    val urlPattern = """(https?:\/\/[^"]+|https?:\/\/[^']+)"""
-                    val matchResult = Regex(urlPattern).find(scriptContent)
-                    if (matchResult != null) {
-                        return@withContext matchResult.groups[1]?.value
-                    }
-                }
-            }
-        }
-    } catch (e: Exception) {
-    }
-
-    return@withContext null
+suspend fun fetchVideoUrl(videoId: String, partIndex: Int = 0): String? = withContext(Dispatchers.IO) {
+    fetchVideoUrlSync(videoId, partIndex)
 }
 
 suspend fun fetchM3u8UrlWithWebView(context: android.content.Context, videoId: String): String? =

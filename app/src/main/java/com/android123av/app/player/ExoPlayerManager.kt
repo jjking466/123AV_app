@@ -14,6 +14,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.android123av.app.models.PlayerState
+import com.android123av.app.network.USER_AGENT
+import com.android123av.app.network.getStreamReferer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -143,7 +145,14 @@ class ExoPlayerManager(private val context: Context) {
     }
     
     private fun createMediaSource(url: String): MediaSource {
+        // m3u8/分片请求必须带 Referer（embed 域名）否则 403
         val factory = DefaultHttpDataSource.Factory()
+            .setUserAgent(USER_AGENT)
+            .apply {
+                getStreamReferer()?.let { referer ->
+                    setDefaultRequestProperties(mapOf("Referer" to referer))
+                }
+            }
         return if (url.contains(".m3u8")) {
             HlsMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
         } else {

@@ -12,9 +12,6 @@ import com.android123av.app.constants.AppConstants
 import com.android123av.app.constants.NetworkConstants
 import com.android123av.app.models.Video
 import kotlinx.coroutines.*
-import kotlinx.coroutines.selects.select
-import okhttp3.Request
-import org.jsoup.Jsoup
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,13 +48,15 @@ object ImprovedVideoUrlFetcher {
         context: Context,
         video: Video,
         maxRetries: Int = 3,
-        timeoutMs: Long = AppConstants.WEBVIEW_TIMEOUT_MS
+        timeoutMs: Long = AppConstants.WEBVIEW_TIMEOUT_MS,
+        partIndex: Int = 0
     ): FetchResult {
         val startTime = System.currentTimeMillis()
         val videoId = video.id
+        val cacheKey = "$videoId#$partIndex"
 
-        if (!video.videoUrl.isNullOrBlank()) {
-            cacheUrl(videoId, video.videoUrl)
+        if (partIndex == 0 && !video.videoUrl.isNullOrBlank()) {
+            cacheUrl(cacheKey, video.videoUrl)
             return FetchResult(
                 url = video.videoUrl,
                 source = FetchSource.CACHE,
@@ -66,7 +65,7 @@ object ImprovedVideoUrlFetcher {
             )
         }
 
-        val cached = getCachedUrl(videoId)
+        val cached = getCachedUrl(cacheKey)
         if (cached != null) {
             return FetchResult(
                 url = cached,
@@ -87,9 +86,9 @@ object ImprovedVideoUrlFetcher {
             }
 
             try {
-                val url = fetchWithParallelStrategy(context, videoId, timeoutMs)
+                val url = fetchWithParallelStrategy(context, videoId, timeoutMs, partIndex)
                 if (url != null) {
-                    cacheUrl(videoId, url)
+                    cacheUrl(cacheKey, url)
                     return FetchResult(
                         url = url,
                         source = determineSource(url),
@@ -103,9 +102,9 @@ object ImprovedVideoUrlFetcher {
         }
 
         try {
-            val fallbackUrl = fetchFromVideoParts(context, videoId, timeoutMs)
+            val fallbackUrl = fetchFromVideoParts(context, videoId, timeoutMs, partIndex)
             if (fallbackUrl != null) {
-                cacheUrl(videoId, fallbackUrl)
+                cacheUrl(cacheKey, fallbackUrl)
                 return FetchResult(
                     url = fallbackUrl,
                     source = FetchSource.VIDEO_PART,
@@ -128,7 +127,8 @@ object ImprovedVideoUrlFetcher {
     private suspend fun fetchWithParallelStrategy(
         context: Context,
         videoId: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        partIndex: Int = 0
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.isBlank()) {
             return@withContext null
@@ -144,105 +144,43 @@ object ImprovedVideoUrlFetcher {
                         if (isFavorite) {
                             null
                         } else {
-                            tryFetchHttpUrl(videoId)
+                            tryFetchHttpUrl(videoId, partIndex)
                         }
                     }
 
+                    // WebView 打开详情页默认播放第 1 集，仅 partIndex=0 时可用作回退
                     val webViewDeferred = async {
-                        try {
-                            fetchM3u8UrlWithWebViewImproved(context, videoId, timeoutMs)
-                        } catch (e: Exception) {
+                        if (partIndex != 0) {
                             null
+                        } else {
+                            try {
+                                fetchM3u8UrlWithWebViewImproved(context, videoId, timeoutMs)
+                            } catch (e: Exception) {
+                                null
+                            }
                         }
                     }
 
-                    try {
-                        result = select {
-                            httpDeferred.onAwait { httpResult ->
-                                if (!httpResult.isNullOrBlank()) httpResult else null
-                            }
-                            webViewDeferred.onAwait { webViewResult ->
-                                if (!webViewResult.isNullOrBlank()) webViewResult else null
-                            }
-                        }
-                    } catch (e: Exception) {
-                        result = try {
-                            httpDeferred.await() ?: webViewDeferred.await()
-                        } catch (e: Exception) {
-                            null
-                        }
-                    }
+                    // 直连优先：等 HTTP 结果，失败再用 WebView，避免先返回 null 的一方抢占结果
+                    result = httpDeferred.await() ?: webViewDeferred.await()
                 }
             }
         } catch (e: TimeoutCancellationException) {
-            result = tryFetchWithFallback(context, videoId, isFavorite, timeoutMs)
+            result = tryFetchWithFallback(context, videoId, isFavorite, timeoutMs, partIndex)
         } catch (e: Exception) {
-            result = tryFetchWithFallback(context, videoId, isFavorite, timeoutMs)
+            result = tryFetchWithFallback(context, videoId, isFavorite, timeoutMs, partIndex)
         }
 
         result
     }
 
-    private suspend fun tryFetchHttpUrl(videoId: String): String? {
+    /**
+     * HTTP 直连获取播放地址：解析详情页内嵌分集 embed 并请求 /stream，
+     * 失败回退旧 HTML 解析（均在 NetworkService.fetchVideoUrlSync 内）。
+     */
+    private suspend fun tryFetchHttpUrl(videoId: String, partIndex: Int = 0): String? {
         return try {
-            val videoDetailUrl = SiteManager.buildZhUrl("v/$videoId")
-            val request = Request.Builder()
-                .url(videoDetailUrl)
-                .headers(commonHeaders())
-                .build()
-
-            val response = getOkHttpClient().newCall(request).execute()
-            if (response.isSuccessful) {
-                val html = response.body?.string() ?: ""
-                parseVideoUrlFromHtml(html)
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun parseVideoUrlFromHtml(html: String): String? {
-        return try {
-            val doc = Jsoup.parse(html)
-
-            val videoElement = doc.selectFirst("video")
-            if (videoElement != null) {
-                val videoUrl = videoElement.attr("src")
-                if (videoUrl.isNotBlank()) {
-                    return videoUrl
-                }
-            }
-
-            val iframeElement = doc.selectFirst("iframe[src*='video']")
-            if (iframeElement != null) {
-                val src = iframeElement.attr("src")
-                if (src.isNotBlank()) {
-                    return src
-                }
-            }
-
-            val scriptElements = doc.select("script")
-            val patterns = listOf(
-                """(https?://[^"]+\.m3u8[^"]*)""",
-                """source:\s*["']([^"']+\.m3u8[^"']*)["']""",
-                """videoUrl:\s*["']([^"']+)["']""",
-                """["'](https?://[^"']+\.mp4[^"']*)["']""",
-                """["'](https?://[^"']+\.m3u8[^"']*)["']"""
-            )
-
-            for (pattern in patterns) {
-                val matchResult = Regex(pattern, RegexOption.IGNORE_CASE).find(html)
-                if (matchResult != null) {
-                    val url = matchResult.groupValues[1]
-                    if (url.isNotBlank() && (url.contains(".m3u8") || url.contains(".mp4"))) {
-                        return url
-                    }
-                }
-            }
-
-            null
+            fetchVideoUrlSync(videoId, partIndex)
         } catch (e: Exception) {
             null
         }
@@ -344,14 +282,19 @@ object ImprovedVideoUrlFetcher {
         context: Context,
         videoId: String,
         isFavorite: Boolean,
-        timeoutMs: Long
+        timeoutMs: Long,
+        partIndex: Int = 0
     ): String? {
         return try {
             if (isFavorite) {
                 fetchM3u8UrlWithWebViewImproved(context, videoId, timeoutMs)
             } else {
-                tryFetchHttpUrl(videoId)
-                    ?: fetchM3u8UrlWithWebViewImproved(context, videoId, timeoutMs)
+                tryFetchHttpUrl(videoId, partIndex)
+                    ?: if (partIndex == 0) {
+                        fetchM3u8UrlWithWebViewImproved(context, videoId, timeoutMs)
+                    } else {
+                        null
+                    }
             }
         } catch (e: Exception) {
             null
@@ -361,11 +304,13 @@ object ImprovedVideoUrlFetcher {
     private suspend fun fetchFromVideoParts(
         context: Context,
         videoId: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        partIndex: Int = 0
     ): String? {
         return try {
             val parts = fetchAllVideoParts(context, videoId)
-            parts.firstOrNull { !it.url.isNullOrBlank() }?.url
+            parts.getOrNull(partIndex)?.url?.takeIf { it.isNotBlank() }
+                ?: if (partIndex == 0) parts.firstOrNull { !it.url.isNullOrBlank() }?.url else null
         } catch (e: Exception) {
             null
         }
@@ -478,13 +423,13 @@ object ImprovedVideoUrlFetcher {
     }
 
     fun prefetchVideoUrl(context: Context, videoId: String) {
-        if (getCachedUrl(videoId) != null) return
+        if (getCachedUrl("$videoId#0") != null) return
         if (videoId.startsWith("fav_")) return
 
         scope.launch {
             try {
-                val url = tryFetchHttpUrl(videoId)
-                url?.let { cacheUrl(videoId, it) }
+                val url = tryFetchHttpUrl(videoId, 0)
+                url?.let { cacheUrl("$videoId#0", it) }
             } catch (e: Exception) {
             }
         }
@@ -527,13 +472,15 @@ suspend fun improvedFetchVideoUrl(
     context: Context,
     video: Video,
     maxRetries: Int = 3,
-    timeoutMs: Long = AppConstants.WEBVIEW_TIMEOUT_MS
+    timeoutMs: Long = AppConstants.WEBVIEW_TIMEOUT_MS,
+    partIndex: Int = 0
 ): String? {
     return ImprovedVideoUrlFetcher.fetchVideoUrl(
         context = context,
         video = video,
         maxRetries = maxRetries,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        partIndex = partIndex
     ).url
 }
 
@@ -541,12 +488,14 @@ suspend fun improvedFetchVideoUrlWithDetails(
     context: Context,
     video: Video,
     maxRetries: Int = 3,
-    timeoutMs: Long = AppConstants.WEBVIEW_TIMEOUT_MS
+    timeoutMs: Long = AppConstants.WEBVIEW_TIMEOUT_MS,
+    partIndex: Int = 0
 ): ImprovedVideoUrlFetcher.FetchResult {
     return ImprovedVideoUrlFetcher.fetchVideoUrl(
         context = context,
         video = video,
         maxRetries = maxRetries,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        partIndex = partIndex
     )
 }

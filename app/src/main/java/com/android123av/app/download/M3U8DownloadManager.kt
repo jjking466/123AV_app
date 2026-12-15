@@ -12,6 +12,8 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.max
 import kotlin.math.min
+import com.android123av.app.network.USER_AGENT
+import com.android123av.app.network.getStreamReferer
 
 class M3U8DownloadManager(private val context: Context) {
 
@@ -379,8 +381,11 @@ class M3U8DownloadManager(private val context: Context) {
         outputFile: File,
         onBytesRead: (Long) -> Unit
     ): Long {
+        // m3u8/分片请求必须带 Referer（embed 域名）否则 403
         val request = Request.Builder()
             .url(url)
+            .header("User-Agent", USER_AGENT)
+            .apply { getStreamReferer()?.let { header("Referer", it) } }
             .build()
 
         var totalBytesRead = 0L
@@ -412,8 +417,11 @@ class M3U8DownloadManager(private val context: Context) {
     }
 
     private suspend fun downloadSegment(url: String, outputFile: File) {
+        // m3u8/分片请求必须带 Referer（embed 域名）否则 403
         val request = Request.Builder()
             .url(url)
+            .header("User-Agent", USER_AGENT)
+            .apply { getStreamReferer()?.let { header("Referer", it) } }
             .build()
 
         okHttpClient.newCall(request).execute().use { response ->
@@ -584,8 +592,11 @@ class M3U8DownloadManager(private val context: Context) {
 
     private suspend fun fetchContent(url: String): String? {
         return try {
+            // m3u8/分片请求必须带 Referer（embed 域名）否则 403
             val request = Request.Builder()
                 .url(url)
+                .header("User-Agent", USER_AGENT)
+                .apply { getStreamReferer()?.let { header("Referer", it) } }
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->
@@ -604,8 +615,11 @@ class M3U8DownloadManager(private val context: Context) {
 
     private suspend fun fetchKey(url: String): ByteArray? {
         return try {
+            // m3u8/分片请求必须带 Referer（embed 域名）否则 403
             val request = Request.Builder()
                 .url(url)
+                .header("User-Agent", USER_AGENT)
+                .apply { getStreamReferer()?.let { header("Referer", it) } }
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->

@@ -58,6 +58,9 @@ import java.io.File
 import com.android123av.app.models.Video
 import com.android123av.app.models.VideoDetails
 import com.android123av.app.network.fetchM3u8UrlWithWebView
+import com.android123av.app.network.fetchDirectVideoUrl
+import com.android123av.app.network.getStreamReferer
+import com.android123av.app.network.USER_AGENT
 import com.android123av.app.network.fetchVideoDetails
 import com.android123av.app.network.fetchAllVideoParts
 import com.android123av.app.network.fetchFavouriteStatus
@@ -332,16 +335,22 @@ fun VideoPlayerScreen(
     }
 
     fun createMediaSource(url: String): MediaSource {
+        // m3u8/分片请求必须带 Referer（embed 域名）否则 403
+        fun httpFactory() = DefaultHttpDataSource.Factory()
+            .setUserAgent(USER_AGENT)
+            .apply {
+                getStreamReferer()?.let { referer ->
+                    setDefaultRequestProperties(mapOf("Referer" to referer))
+                }
+            }
         return if (url.contains(".m3u8")) {
-            val factory = DefaultHttpDataSource.Factory()
-            HlsMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
+            HlsMediaSource.Factory(httpFactory()).createMediaSource(MediaItem.fromUri(url))
         } else if (url.startsWith("/") || url.startsWith("file://")) {
             val fileUri = if (url.startsWith("file://")) url else Uri.fromFile(File(url)).toString()
             val factory = DefaultDataSource.Factory(context)
             ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(fileUri))
         } else {
-            val factory = DefaultHttpDataSource.Factory()
-            ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
+            ProgressiveMediaSource.Factory(httpFactory()).createMediaSource(MediaItem.fromUri(url))
         }
     }
 
@@ -480,7 +489,9 @@ fun VideoPlayerScreen(
                         Log.d(TAG, "✅ 使用缓存视频URL: $cachedUrl")
                         cachedUrl
                     } else {
-                        val webViewUrl = fetchM3u8UrlWithWebView(context, video.id)
+                        // 直连解析优先（详情页内嵌 embed + /stream），失败回退 WebView 拦截
+                        val webViewUrl = fetchDirectVideoUrl(video.id)
+                            ?: fetchM3u8UrlWithWebView(context, video.id)
                         if (!webViewUrl.isNullOrBlank()) {
                             Log.d(TAG, "✅ WebView拦截获取到URL: $webViewUrl")
                             webViewUrl
@@ -765,7 +776,7 @@ fun VideoPlayerScreen(
                     videoUrl = null
                     coroutineScope.launch {
                         try {
-                            videoUrl = improvedFetchVideoUrl(context, video)
+                            videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                             if (videoUrl == null) {
                                 Log.d(TAG, "⚠️ 使用改进方法获取失败，尝试从视频部分获取")
                                 val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
@@ -870,7 +881,7 @@ fun VideoPlayerScreen(
                                                             isLoading = false
                                                         }
                                                     } else if (video != null) {
-                                                        videoUrl = improvedFetchVideoUrl(context, video)
+                                                        videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                                                         if (videoUrl == null) {
                                                             val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
                                                             if (firstPartWithUrl != null) {
@@ -1052,7 +1063,7 @@ fun VideoPlayerScreen(
                                                                     isLoading = false
                                                                 }
                                                             } else if (video != null) {
-                                                                videoUrl = improvedFetchVideoUrl(context, video)
+                                                                videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                                                                 if (videoUrl == null) {
                                                                     val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
                                                                     if (firstPartWithUrl != null) {
@@ -1193,6 +1204,23 @@ fun VideoPlayerScreen(
                                                 selectedPartIndex = index
                                                 val partUrl = videoParts.getOrNull(index)?.url
                                                 android.util.Log.d(TAG, "点击部分${index + 1}，播放链接: $partUrl")
+                                                if (partUrl.isNullOrBlank() && video != null) {
+                                                    coroutineScope.launch {
+                                                        isLoading = true
+                                                        val fetchedUrl = improvedFetchVideoUrl(context, video, partIndex = index)
+                                                        if (!fetchedUrl.isNullOrBlank()) {
+                                                            videoUrl = fetchedUrl
+                                                            exoPlayer?.let { player ->
+                                                                player.stop()
+                                                                player.release()
+                                                            }
+                                                            exoPlayer = null
+                                                        } else {
+                                                            errorMessage = "无法获取视频播放地址"
+                                                        }
+                                                        isLoading = false
+                                                    }
+                                                }
                                                 if (!partUrl.isNullOrBlank()) {
                                                     coroutineScope.launch {
                                                         isLoading = true
@@ -1331,7 +1359,7 @@ fun VideoPlayerScreen(
                                                                     isLoading = false
                                                                 }
                                                             } else if (video != null) {
-                                                                videoUrl = improvedFetchVideoUrl(context, video)
+                                                                videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                                                                 if (videoUrl == null) {
                                                                     val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
                                                                     if (firstPartWithUrl != null) {
@@ -1466,6 +1494,23 @@ fun VideoPlayerScreen(
                                             selectedPartIndex = index
                                             val partUrl = videoParts.getOrNull(index)?.url
                                             android.util.Log.d(TAG, "点击部分${index + 1}，播放链接: $partUrl")
+                                            if (partUrl.isNullOrBlank() && video != null) {
+                                                coroutineScope.launch {
+                                                    isLoading = true
+                                                    val fetchedUrl = improvedFetchVideoUrl(context, video, partIndex = index)
+                                                    if (!fetchedUrl.isNullOrBlank()) {
+                                                        videoUrl = fetchedUrl
+                                                        exoPlayer?.let { player ->
+                                                            player.stop()
+                                                            player.release()
+                                                        }
+                                                        exoPlayer = null
+                                                    } else {
+                                                        errorMessage = "无法获取视频播放地址"
+                                                    }
+                                                    isLoading = false
+                                                }
+                                            }
                                             if (!partUrl.isNullOrBlank()) {
                                                 coroutineScope.launch {
                                                     isLoading = true

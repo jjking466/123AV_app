@@ -34,13 +34,9 @@ object SiteManager {
             baseUrl = "https://123av.com",
             description = "主站点",
             isDefault = true
-        ),
-        VideoSite(
-            id = "1av_to",
-            name = "1AV TO",
-            baseUrl = "https://1av.to",
-            description = "备用站点"
         )
+        // 1av.to 已变为迁移公告页（无视频列表），2026-12 移除；
+        // 已保存旧站点 ID 的用户经 loadSelectedSite 回退到默认站。
     )
 
     private val _selectedSite = MutableStateFlow(defaultSite)
