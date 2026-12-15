@@ -95,7 +95,7 @@ struct VideoGridView: View {
                     Button("重试") {
                         Task { await viewModel.load(reset: true) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassButton(prominent: true)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 80)
@@ -123,6 +123,7 @@ struct VideoGridView: View {
                 }
             }
         }
+        .glassPageBackground()
         .refreshable {
             await viewModel.load(reset: true)
         }
@@ -157,16 +158,16 @@ struct VideoCardView: View {
                 .aspectRatio(16 / 10, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .clipped()
-                .cornerRadius(10)
+                .cornerRadius(14)
 
                 if !item.duration.isEmpty {
                     Text(item.duration)
                         .font(.caption2)
+                        .fontWeight(.medium)
                         .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.65))
-                        .cornerRadius(4)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .glassCapsule(tint: Color.black.opacity(0.45))
                         .padding(6)
                 }
             }
@@ -184,5 +185,7 @@ struct VideoCardView: View {
                     .lineLimit(1)
             }
         }
+        .padding(10)
+        .glassCard(cornerRadius: 20)
     }
 }

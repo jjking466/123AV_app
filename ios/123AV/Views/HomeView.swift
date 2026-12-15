@@ -21,31 +21,33 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(channels) { channel in
-                        Button(channel.title) {
-                            selectedPath = channel.path
+                GlassGroup(spacing: 16) {
+                    HStack(spacing: 10) {
+                        ForEach(channels) { channel in
+                            Button(channel.title) {
+                                selectedPath = channel.path
+                            }
+                            .font(.subheadline)
+                            .fontWeight(selectedPath == channel.path ? .semibold : .regular)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .foregroundColor(selectedPath == channel.path ? .white : .primary)
+                            .glassCapsule(
+                                tint: selectedPath == channel.path ? Color.accentColor : nil,
+                                interactive: true
+                            )
                         }
-                        .font(.subheadline)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            selectedPath == channel.path
-                                ? Color.accentColor
-                                : Color.secondary.opacity(0.15)
-                        )
-                        .foregroundColor(selectedPath == channel.path ? .white : .primary)
-                        .cornerRadius(18)
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
             }
 
             // 切换栏目时重建列表（新的 ViewModel）。
             VideoGridView(path: selectedPath)
                 .id(selectedPath)
         }
+        .glassPageBackground()
         .navigationTitle("123AV")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -73,12 +75,15 @@ struct SearchView: View {
                     Text("输入关键词开始搜索")
                         .foregroundColor(.secondary)
                 }
+                .padding(32)
+                .glassCard(cornerRadius: 28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VideoGridView(path: searchPath(for: submittedQuery))
                     .id(submittedQuery)
             }
         }
+        .glassPageBackground()
         .navigationTitle("搜索")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "搜索视频")

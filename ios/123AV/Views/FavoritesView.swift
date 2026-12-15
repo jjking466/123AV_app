@@ -17,6 +17,8 @@ struct FavoritesView: View {
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
                 }
+                .padding(32)
+                .glassCard(cornerRadius: 28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 24)
             } else {
@@ -40,6 +42,7 @@ struct FavoritesView: View {
                 }
             }
         }
+        .glassPageBackground()
         .navigationTitle("收藏")
     }
 }

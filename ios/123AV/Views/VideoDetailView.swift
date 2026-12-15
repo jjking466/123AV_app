@@ -42,7 +42,7 @@ struct VideoDetailView: View {
                             Button("重试") {
                                 Task { await loadDetail() }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .glassButton(prominent: true)
                         }
                     }
                 }
@@ -50,6 +50,7 @@ struct VideoDetailView: View {
                 .padding(.bottom, 24)
             }
         }
+        .glassPageBackground()
         .navigationTitle("详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -107,24 +108,27 @@ struct VideoDetailView: View {
                 .font(.subheadline)
                 .foregroundColor(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(episodes) { episode in
-                        Button(episode.name.isEmpty ? "\(episode.number)" : episode.name) {
-                            Task { await play(episode) }
+                GlassGroup(spacing: 16) {
+                    HStack(spacing: 10) {
+                        ForEach(episodes) { episode in
+                            Button(episode.name.isEmpty ? "\(episode.number)" : episode.name) {
+                                Task { await play(episode) }
+                            }
+                            .font(.subheadline)
+                            .fontWeight(currentEpisode?.number == episode.number ? .semibold : .regular)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 9)
+                            .foregroundColor(
+                                currentEpisode?.number == episode.number ? .white : .primary
+                            )
+                            .glassCapsule(
+                                tint: currentEpisode?.number == episode.number
+                                    ? Color.accentColor : nil,
+                                interactive: true
+                            )
                         }
-                        .font(.subheadline)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(
-                            currentEpisode?.number == episode.number
-                                ? Color.accentColor
-                                : Color.secondary.opacity(0.15)
-                        )
-                        .foregroundColor(
-                            currentEpisode?.number == episode.number ? .white : .primary
-                        )
-                        .cornerRadius(10)
                     }
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -160,6 +164,8 @@ struct VideoDetailView: View {
                 chipRow(label: "标签", chips: detail.tags)
             }
         }
+        .padding(16)
+        .glassCard(cornerRadius: 24)
     }
 
     private func infoRow(label: String, value: String) -> some View {
@@ -187,10 +193,9 @@ struct VideoDetailView: View {
                         } label: {
                             Text(chip.name)
                                 .font(.footnote)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Color.secondary.opacity(0.15))
-                                .cornerRadius(14)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .glassCapsule(interactive: true)
                         }
                         .buttonStyle(.plain)
                     }
@@ -230,8 +235,10 @@ struct VideoDetailView: View {
         do {
             let (streamURL, referer) = try await SiteAPI.shared.resolveStream(episode: episode)
             // m3u8 与分片必须带 Referer（embed URL）与 UA，否则返回 403。
+            // 注：AVURLAssetHTTPHeaderFieldsKey 常量在当前 SDK 中不在作用域，
+            // 用等价字符串键，功能不变。
             let asset = AVURLAsset(url: streamURL, options: [
-                AVURLAssetHTTPHeaderFieldsKey: [
+                "AVURLAssetHTTPHeaderFieldsKey": [
                     "User-Agent": SiteAPI.userAgent,
                     "Referer": referer
                 ]

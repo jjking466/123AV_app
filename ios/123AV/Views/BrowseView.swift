@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// 其他页：导航菜单分组 + 集合入口（类别/女演员/制作商/系列）。
+/// iOS 26 Liquid Glass 玻璃卡片列表，低版本毛玻璃回退。
 struct BrowseView: View {
     @State private var sections: [MenuSection] = []
     @State private var isLoading = false
@@ -15,42 +16,52 @@ struct BrowseView: View {
     ]
 
     var body: some View {
-        List {
-            Section("集合") {
-                ForEach(collections) { entry in
-                    NavigationLink(entry.title) {
-                        IndexListView(title: entry.title, path: entry.href)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                glassSection(title: "集合") {
+                    ForEach(collections) { entry in
+                        NavigationLink {
+                            IndexListView(title: entry.title, path: entry.href)
+                        } label: {
+                            glassRow(title: entry.title)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-            }
 
-            ForEach(sections) { section in
-                Section(section.title) {
-                    ForEach(section.items) { item in
-                        NavigationLink(item.title) {
-                            destination(for: item)
+                ForEach(sections) { section in
+                    glassSection(title: section.title) {
+                        ForEach(section.items) { item in
+                            NavigationLink {
+                                destination(for: item)
+                            } label: {
+                                glassRow(title: item.title)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
-            }
 
-            if isLoading && sections.isEmpty {
-                HStack {
-                    Spacer()
+                if isLoading && sections.isEmpty {
                     ProgressView()
-                    Spacer()
-                }
-            } else if let errorMessage = errorMessage, sections.isEmpty {
-                VStack(spacing: 10) {
-                    Text(errorMessage)
-                        .foregroundColor(.secondary)
-                    Button("重试") {
-                        Task { await load() }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
+                } else if let errorMessage = errorMessage, sections.isEmpty {
+                    VStack(spacing: 12) {
+                        Text(errorMessage)
+                            .foregroundColor(.secondary)
+                        Button("重试") {
+                            Task { await load() }
+                        }
+                        .glassButton(prominent: true)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
                 }
-                .frame(maxWidth: .infinity)
             }
+            .padding(16)
         }
+        .glassPageBackground()
         .navigationTitle("其他")
         .refreshable {
             await load()
@@ -60,6 +71,37 @@ struct BrowseView: View {
                 await load()
             }
         }
+    }
+
+    /// 玻璃分组卡：标题 + 行列表。
+    private func glassSection<Content: View>(
+        title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.headline)
+                .padding(.leading, 4)
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(.vertical, 6)
+            .glassCard(cornerRadius: 24)
+        }
+    }
+
+    private func glassRow(title: String) -> some View {
+        HStack {
+            Text(title)
+                .foregroundColor(.primary)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 
     /// 索引页 href（/cn/genres 等）进条目列表，其余进视频列表。
@@ -109,29 +151,45 @@ struct IndexListView: View {
                     Button("重试") {
                         Task { await load() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassButton(prominent: true)
                 }
+                .padding(32)
+                .glassCard(cornerRadius: 28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(items) { item in
-                    NavigationLink {
-                        VideoGridView(path: item.href)
-                            .navigationTitle(item.name)
-                            .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        HStack {
-                            Text(item.name)
-                            Spacer()
-                            if !item.count.isEmpty {
-                                Text(item.count)
-                                    .font(.footnote)
-                                    .foregroundColor(.secondary)
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(items) { item in
+                            NavigationLink {
+                                VideoGridView(path: item.href)
+                                    .navigationTitle(item.name)
+                                    .navigationBarTitleDisplayMode(.inline)
+                            } label: {
+                                HStack {
+                                    Text(item.name)
+                                        .foregroundColor(.primary)
+                                    Spacer()
+                                    if !item.count.isEmpty {
+                                        Text(item.count)
+                                            .font(.footnote)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote)
+                                        .foregroundColor(.secondary)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 13)
+                                .glassCard(cornerRadius: 18)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(16)
                 }
             }
         }
+        .glassPageBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
