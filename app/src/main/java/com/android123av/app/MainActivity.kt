@@ -10,6 +10,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -130,6 +131,9 @@ fun MyApplicationApp() {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
+        // 各页面自带 Scaffold+TopAppBar 处理状态栏内边距；此处归零避免双重叠加造成顶部大留白。
+        // 底栏高度仍由 bottomBar 槽位计入 innerPadding，内容不会被悬浮底栏遮挡。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             AppNavigationBar(
                 currentDestination = appState.currentDestination.value,

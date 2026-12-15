@@ -34,7 +34,7 @@ private object CategoryTabsDefaults {
     val ChipPaddingVertical = 10.dp
     val ContentSpacing = 8.dp
     val RowPaddingHorizontal = 16.dp
-    val RowPaddingVertical = 8.dp
+    val RowPaddingVertical = 2.dp
 }
 
 @Composable

@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -40,7 +39,6 @@ fun AppNavigationBar(
     onSearchClick: () -> Unit = {},
     compact: Boolean = false
 ) {
-    val dark = isSystemInDarkTheme()
     // 0 = 展开，1 = 收缩；统一缓动曲线驱动全部尺寸/透明度
     val progress by animateFloatAsState(
         targetValue = if (compact) 1f else 0f,
@@ -61,15 +59,6 @@ fun AppNavigationBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.Transparent,
-                        if (dark) Color.Black.copy(alpha = 0.40f)
-                        else Color.White.copy(alpha = 0.40f)
-                    )
-                )
-            )
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
