@@ -1,0 +1,45 @@
+import SwiftUI
+
+/// 本地收藏列表。
+struct FavoritesView: View {
+    @EnvironmentObject private var favorites: FavoritesStore
+
+    private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
+
+    var body: some View {
+        Group {
+            if favorites.items.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "heart")
+                        .font(.system(size: 40))
+                        .foregroundColor(.secondary)
+                    Text("还没有收藏，去详情页点爱心添加吧")
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 24)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 16) {
+                        ForEach(favorites.items) { item in
+                            NavigationLink(destination: VideoDetailView(item: item)) {
+                                VideoCardView(item: item)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    favorites.remove(item)
+                                } label: {
+                                    Label("取消收藏", systemImage: "heart.slash")
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+        .navigationTitle("收藏")
+    }
+}

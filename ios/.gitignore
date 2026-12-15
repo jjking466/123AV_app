@@ -1,0 +1,6 @@
+# XcodeGen 生成的工程与构建产物不入库
+*.xcodeproj/
+build/
+DerivedData/
+# App 图标由 scripts/generate_icon.py 生成（二进制不入库）
+123AV/Assets.xcassets/AppIcon.appiconset/icon-1024.png
