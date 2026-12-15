@@ -58,6 +58,15 @@ jobs:
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      - name: Decode app icon
+        run: |
+          rm -f app/src/main/res/mipmap-*/ic_launcher_foreground.webp
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            base64 -d "ci/icon/ic_launcher_foreground_${d}.b64" > "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png"
+          done
+          mkdir -p app/src/main/res/drawable-nodpi
+          base64 -d ci/icon/app_logo.b64 > app/src/main/res/drawable-nodpi/app_logo.png
+
       - name: Setup signing configs
         if: inputs.build_type == 'release'
         run: |
