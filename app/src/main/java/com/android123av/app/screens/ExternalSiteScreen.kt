@@ -16,6 +16,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -134,9 +135,11 @@ val JAVDB_CONFIG = ExtSiteConfig(
         ExtCategory("欧美", "/western"),
         ExtCategory("FC2", "/fc2"),
         ExtCategory("女优", "/actors"),
-        ExtCategory("片商", "/makers")
+        ExtCategory("片商", "/makers"),
+        ExtCategory("类别", "/tags")
     ),
-    useWebViewExtract = true
+    useWebViewExtract = true,
+    loginUrl = "https://javdb.com/login"
 )
 
 val APLOVESOON_CONFIG = ExtSiteConfig(
@@ -1008,7 +1011,8 @@ private data class ExtDetail(
     val infoText: String = "",
     val magnets: List<MagnetItem> = emptyList(),
     val sources: List<StreamSource> = emptyList(),
-    val images: List<String> = emptyList()
+    val images: List<String> = emptyList(),
+    val related: List<Video> = emptyList()
 )
 
 private fun parseAplovesoonDetail(html: String, fallback: Video): ExtDetail {
@@ -1826,10 +1830,15 @@ private val JAVDB_LIST_JS = """
     var node=a, text='';
     for(var d=0;d<4&&node;d++){ node=node.parentElement; if(node) text=node.innerText||''; if(text.length>10) break; }
     var lines=text.split('\n').map(function(x){return x.trim();}).filter(function(x){return x.length>2;});
-    var title=(img&&img.alt)?img.alt:(lines.length?lines[0]:m[1]);
-    if(title.trim()==='中字可播放'||title.trim().length<3) continue;
+    var playable=/可播放|playable/i.test(text)||!!a.querySelector('.tag.is-success,.is-playable,[class*=playable]');
+    var titleEl=a.querySelector('.video-title,.title')||(a.parentElement?a.parentElement.querySelector('.video-title,.title'):null);
+    var cands=lines.filter(function(x){return x!=='中字可播放'&&x!=='可播放'&&!/^\d{4}-\d{2}-\d{2}$/.test(x);});
+    cands.sort(function(x,y){return y.length-x.length;});
+    var title=(titleEl?(titleEl.innerText||'').trim():'')||(img&&img.alt?img.alt:'')||(cands.length?cands[0]:m[1]);
+    title=title.replace(/\s+/g,' ').trim();
+    if(title.length<3) continue;
     seen[m[1]]=1;
-    out.push({code:m[1],title:title,thumb:img?(img.getAttribute('data-src')||img.src||''):'',href:a.href});
+    out.push({code:m[1],title:title,playable:playable,thumb:img?(img.getAttribute('data-src')||img.src||''):'',href:a.href});
     if(out.length>=60) break;
   }
   var maxPage=1;
@@ -1898,12 +1907,31 @@ private val JAVDB_DETAIL_JS = """
     sseen[su]=1; sources.push({name:st,embed:su});
     if(sources.length>=10) break;
   }
+  var images=[],iseen={};
+  var imgEls=document.querySelectorAll('.preview-images img,.tile-images img,.video-images img,a[data-fancybox] img,.columns img');
+  for(var im=0;im<imgEls.length;im++){
+    var iu=imgEls[im].getAttribute('data-src')||imgEls[im].src||'';
+    if(!iu||iseen[iu]||/logo|icon|avatar/.test(iu)) continue;
+    iseen[iu]=1; images.push(iu);
+    if(images.length>=24) break;
+  }
+  var related=[],rseen={};
+  var relAnchors=document.querySelectorAll('a[href*="/v/"]');
+  for(var ra=0;ra<relAnchors.length;ra++){
+    var rm=(relAnchors[ra].href||'').match(/\/v\/([A-Za-z0-9]+)/);
+    if(!rm||rseen[rm[1]]) continue;
+    var rimg=relAnchors[ra].querySelector('img');
+    if(!rimg) continue;
+    rseen[rm[1]]=1;
+    related.push({code:rm[1],title:(rimg.alt||rm[1]),thumb:rimg.getAttribute('data-src')||rimg.src||''});
+    if(related.length>=12) break;
+  }
   var bodyText=document.body?document.body.innerText:'';
   var dateM=bodyText.match(/(20\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
   return JSON.stringify({
     title:(h1?h1.innerText.trim():'')||meta('og:title')||document.title||'',
     cover:meta('og:image'),info:info,genres:genres.slice(0,12),
-    actresses:actresses.slice(0,8),streams:streams,magnets:magnets,sources:sources,
+    actresses:actresses.slice(0,8),streams:streams,magnets:magnets,sources:sources,images:images,related:related,
     releaseDate:dateM?dateM[0]:''
   });
 })()
@@ -2080,6 +2108,35 @@ private fun crossSourceStream(code: String, excludeSiteId: String): Triple<Strin
             }
         } catch (e: Exception) { /* 继续 */ }
     }
+    // 3) 其余可直连站点逐站搜索（全站找寻，无需用户切换）
+    val genericConfigs = listOf(
+        MJV_CONFIG, JAVCHU_CONFIG, KISSJAV_CONFIG, KANAV_CONFIG,
+        JAV777_CONFIG, PLAYAV_CONFIG, PORN87_CONFIG, SOMEAV_CONFIG,
+        DFJAV_CONFIG, VJ69_CONFIG, ROUVOD_CONFIG, JAVMOST_CONFIG,
+        JAVGURU_CONFIG, COSPLAYTELE_CONFIG, COSER_CONFIG
+    )
+    for (cfg in genericConfigs) {
+        if (cfg.siteId == excludeSiteId || cfg.searchPath.isBlank()) continue
+        try {
+            val url = extListUrl(cfg, cfg.categories[0], code, 1)
+            val html = fetchHtml(url) ?: continue
+            val (list, _) = parseGenericList(html, cfg)
+            val hit = list.firstOrNull { matches(it.title) } ?: continue
+            val rawId = hit.id.removePrefix("${cfg.siteId}:")
+            val detailUrl = extDetailUrl(cfg, rawId)
+            val detailHtml = fetchHtml(detailUrl) ?: continue
+            val detail = parseGenericDetail(detailHtml, hit, cfg, detailUrl)
+            if (!detail.stream.isNullOrBlank()) {
+                return Triple(cfg.titleMain + cfg.titleAccent, detail.stream, detailUrl)
+            }
+            for (source in detail.sources) {
+                val found = resolveEmbedStream(source.embedUrl, detailUrl)
+                if (found != null) {
+                    return Triple(cfg.titleMain + cfg.titleAccent, found.first, found.second)
+                }
+            }
+        } catch (e: Exception) { /* 继续下一站 */ }
+    }
     return null
 }
 
@@ -2127,6 +2184,55 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var gallery by remember(config.siteId) { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var loadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
 
+    var preloadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
+
+    fun preloadNextPage() {
+        if (config.kind != ExtSiteKind.JAVDB || searchKeyword != null) return
+        if (page >= totalPages) return
+        val nextUrl = extListUrl(config, category, searchKeyword, page + 1)
+        if (ExtListCache.get(nextUrl) != null) return
+        preloadJob?.cancel()
+        preloadJob = scope.launch {
+            val wv = WebView(context)
+            try {
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.settings.userAgentString = EXT_UA
+                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+                wv.webViewClient = WebViewClient()
+                wv.loadUrl(nextUrl)
+                val deadline = System.currentTimeMillis() + 20_000
+                while (System.currentTimeMillis() < deadline) {
+                    delay(400)
+                    val json = unwrapJsJsonExt(wv.evalJsExt(JAVDB_LIST_JS)) ?: continue
+                    val items = json.optJSONArray("items") ?: continue
+                    if (items.length() < 12) continue
+                    val list = mutableListOf<Video>()
+                    for (i in 0 until items.length()) {
+                        val o = items.optJSONObject(i) ?: continue
+                        val code = o.optString("code")
+                        if (code.isBlank()) continue
+                        list.add(Video(
+                            id = "${config.siteId}:$code",
+                            title = o.optString("title").ifBlank { code },
+                            duration = o.optString("duration"),
+                            thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() },
+                            playable = o.optBoolean("playable")
+                        ))
+                    }
+                    if (list.isNotEmpty()) {
+                        ExtListCache.put(nextUrl, list, json.optInt("maxPage", page + 1))
+                    }
+                    break
+                }
+            } catch (e: Exception) {
+                // 预加载失败不影响当前页
+            } finally {
+                wv.destroy()
+            }
+        }
+    }
+
     fun applyList(list: List<Video>, maxPage: Int) {
         ExtListCache.put(
             extListUrl(config, category, searchKeyword, page), list, maxPage
@@ -2137,6 +2243,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             else maxPage.coerceAtLeast(page)
         isLoading = false
         errorText = if (list.isEmpty()) "未获取到内容，可切换网页版浏览" else null
+        if (list.isNotEmpty()) preloadNextPage()
     }
 
     fun loadList(force: Boolean = false) {
@@ -2164,7 +2271,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 var lastCount = -1
                 var reloaded = false
                 while (System.currentTimeMillis() < deadline) {
-                    delay(700)
+                    delay(if (config.kind == ExtSiteKind.JAVDB) 350 else 700)
                     // 年龄门/进入按钮自动点击（MJV 年龄门是 input[type=submit]
                     // value=同意(enter)，旧选择器 button,a 选不到）+ 分步滚动触发懒加载
                     wv.evalJsExt(
@@ -2185,6 +2292,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     lastCount = count
                     val accept = when {
                         // CF 站每页约 20 条：满页稳定即接受，不等凑 24
+                        config.kind == ExtSiteKind.JAVDB && count >= 20 && elapsed >= 700 -> true
                         count >= 20 && stablePolls >= 1 && elapsed >= 1_200 -> true
                         count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
                         count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
@@ -2225,7 +2333,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             id = "${config.siteId}:$code",
                             title = o.optString("title").ifBlank { code },
                             duration = o.optString("duration"),
-                            thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() }
+                            thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() },
+                            playable = o.optBoolean("playable")
                         )
                     )
                 }
@@ -2396,6 +2505,21 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             else StreamSource(name, embed)
                         }
                     } ?: emptyList(),
+                    related = json.optJSONArray("related")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val code = o.optString("code")
+                            if (code.isBlank()) null else Video(
+                                id = "javdb_com:$code",
+                                title = o.optString("title").ifBlank { code },
+                                duration = "",
+                                thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() }
+                            )
+                        }
+                    } ?: emptyList(),
+                    images = json.optJSONArray("images")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { u -> u.startsWith("http") } }
+                    } ?: emptyList(),
                     magnets = json.optJSONArray("magnets")?.let { arr ->
                         (0 until arr.length()).mapNotNull { i ->
                             val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -2409,10 +2533,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         }
                     } ?: emptyList()
                 )
-                if (detail.sources.isNotEmpty()) {
+                if (config.kind == ExtSiteKind.JAVDB) {
+                    // JavDB 点按弹出详情（官方截图+磁力），在线播放在弹窗内：
+                    // 有流直接播，无流自动全站跨源找寻播放（无需切换站点）
+                    javdbDetail = video to detail
+                } else if (detail.sources.isNotEmpty()) {
                     javdbDetail = video to detail
                 } else if (stream.isNullOrBlank()) {
-                    // 无在线播放流：先自动跨源播放，未命中再原生信息展示
                     if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
                 } else {
                     openPlayer(video, detail, detailUrl)
@@ -2994,7 +3121,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         }
                         if (detail.images.size > 1) {
                             Text(
-                                text = "写真图集（${detail.images.size} 张）",
+                                text = if (config.kind == ExtSiteKind.JAVDB) "官方截图（${detail.images.size} 张）" else "写真图集（${detail.images.size} 张）",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -3028,6 +3155,52 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                     }
                                     repeat(3 - rowImages.size) {
                                         Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                        if (detail.related.isNotEmpty()) {
+                            Text(
+                                text = "TA 还出演过",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                detail.related.forEach { rel ->
+                                    Column(
+                                        modifier = Modifier.width(120.dp).glassCard(16.dp)
+                                            .clickable {
+                                                javdbDetail = null
+                                                openDetail(rel)
+                                            }
+                                            .padding(8.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(LocalContext.current)
+                                                .data(rel.thumbnailUrl)
+                                                .setHeader("Referer", config.baseUrl + "/")
+                                                .setHeader("User-Agent", EXT_UA)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = rel.title,
+                                            modifier = Modifier.fillMaxWidth().height(76.dp)
+                                                .clip(RoundedCornerShape(10.dp)),
+                                            contentScale = ContentScale.Crop,
+                                            placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
+                                            error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant)
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = rel.title,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -3101,7 +3274,37 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             style = MaterialTheme.typography.bodySmall,
                             color = GlassColors.AccentDeep
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            GlassChip(
+                                text = "在线播放", selected = true,
+                                onClick = {
+                                    if (!resolving) {
+                                        val rawId2 = video.id.removePrefix("${config.siteId}:")
+                                        val dUrl = if (config.kind == ExtSiteKind.JAVDB) {
+                                            "${config.baseUrl}/v/$rawId2"
+                                        } else extDetailUrl(config, rawId2)
+                                        if (!detail.stream.isNullOrBlank()) {
+                                            javdbDetail = null
+                                            openPlayer(video, detail, dUrl)
+                                        } else if (detail.sources.isNotEmpty()) {
+                                            playSource(video, detail, 0)
+                                        } else {
+                                            scope.launch {
+                                                resolving = true
+                                                Toast.makeText(context, "本站不可播放，正在所有站点内找寻…", Toast.LENGTH_LONG).show()
+                                                val ok = tryCrossPlay(video, detail)
+                                                resolving = false
+                                                if (ok) javdbDetail = null else Toast.makeText(
+                                                    context, "所有站点均未找到可播放源，可用磁力或网页版", Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            )
                             GlassChip(
                                 text = if (LocalFavoritesManager.isFavorite(video.id)) "已收藏" else "收藏",
                                 selected = LocalFavoritesManager.isFavorite(video.id),
@@ -3196,7 +3399,13 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
     val favVersion = LocalFavoritesManager.version
     val isFavorite = remember(video.id, favVersion) { LocalFavoritesManager.isFavorite(video.id) }
     Box(
-        modifier = Modifier.fillMaxWidth().glassCard(20.dp).clickable { onClick() }
+        modifier = Modifier.fillMaxWidth().glassCard(20.dp)
+            .then(
+                if (video.playable) Modifier.border(
+                    2.5.dp, Color(0xFF22C55E), RoundedCornerShape(20.dp)
+                ) else Modifier
+            )
+            .clickable { onClick() }
     ) {
         Column {
             Box(
@@ -3226,6 +3435,21 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
                     placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
                     error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant)
                 )
+                if (video.playable) {
+                    Box(
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF22C55E).copy(alpha = 0.92f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "可播放",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
                 if (video.duration.isNotBlank()) {
                     Box(
                         modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
@@ -3258,7 +3482,8 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
                 text = video.title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                // JavDB 显示全名称，不截断
+                maxLines = if (video.id.startsWith("javdb_com:")) 6 else 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
             )

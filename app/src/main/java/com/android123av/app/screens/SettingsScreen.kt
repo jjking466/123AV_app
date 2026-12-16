@@ -62,6 +62,21 @@ import com.android123av.app.constants.AppConstants
 import kotlinx.coroutines.flow.collectLatest
 import java.io.File
 import androidx.compose.material.icons.filled.MovieFilter
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Sync
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.android123av.app.models.Video
+import com.android123av.app.state.LocalFavoritesManager
+import org.json.JSONObject
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import android.widget.Toast
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -211,6 +226,17 @@ fun SettingsScreen(
             )
 
             BackgroundSettingsSection()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "JavDB 官方账号",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            JavDbAccountSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -1173,3 +1199,210 @@ fun ColorPickerDialog(
         }
     )
 }
+
+
+/**
+ * JavDB 官方账号：WebView 真实登录（不收集密码，Cookie 持久化），
+ * 登录后同步官方收藏到本地收藏（javdb_com: 前缀，与站点页一致）。
+ */
+@Composable
+private fun JavDbAccountSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showLogin by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var syncWebView by remember { mutableStateOf<WebView?>(null) }
+
+    fun syncFavorites() {
+        val wv = syncWebView ?: return
+        if (syncing) return
+        syncing = true
+        status = "正在同步 JavDB 官方收藏…"
+        scope.launch {
+            val candidates = listOf(
+                "https://javdb.com/users/favorites",
+                "https://javdb.com/users/collection",
+                "https://javdb.com/users/want_watch",
+                "https://javdb.com/users/watched",
+                "https://javdb.com/favorites"
+            )
+            var found: List<Video> = emptyList()
+            for (url in candidates) {
+                wv.loadUrl(url)
+                val deadline = System.currentTimeMillis() + 12_000
+                while (System.currentTimeMillis() < deadline) {
+                    delay(900)
+                    val raw = suspendCancellableCoroutine<String?> { cont ->
+                        wv.evaluateJavascript(JAVDB_FAV_JS) { v ->
+                            if (cont.isActive) cont.resume(v)
+                        }
+                    }
+                    val json = try {
+                        val unquoted = JSONObject("{\"v\":$raw}").optString("v")
+                        JSONObject(unquoted)
+                    } catch (e: Exception) { null }
+                    val items = json?.optJSONArray("items")
+                    if (items != null && items.length() > 0) {
+                        found = (0 until items.length()).mapNotNull { i ->
+                            val o = items.optJSONObject(i) ?: return@mapNotNull null
+                            val code = o.optString("code")
+                            if (code.isBlank()) null else Video(
+                                id = "javdb_com:$code",
+                                title = o.optString("title").ifBlank { code },
+                                duration = "",
+                                thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() }
+                            )
+                        }
+                        if (found.isNotEmpty()) break
+                    }
+                    if (json?.optBoolean("login") == true) break
+                }
+                if (found.isNotEmpty()) break
+            }
+            syncing = false
+            if (found.isEmpty()) {
+                status = "未同步到收藏：请先登录 JavDB 官方账号，或官方收藏为空"
+                Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+            } else {
+                val added = LocalFavoritesManager.addAll(found)
+                status = "已同步官方收藏 ${found.size} 条，新增 $added 条到本地收藏"
+                Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    GlassCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.AccountCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "JavDB 官方账号登录", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "在 JavDB 官网页面登录（不收集密码），登录后同步官方收藏",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassChip(text = "登录 JavDB", selected = true, onClick = { showLogin = true })
+                GlassChip(
+                    text = if (syncing) "同步中…" else "同步官方收藏",
+                    onClick = { syncFavorites() }
+                )
+                GlassChip(text = "退出登录", onClick = {
+                    val cm = CookieManager.getInstance()
+                    cm.getCookie("https://javdb.com")?.split(";")?.forEach { part ->
+                        val name = part.trim().substringBefore("=")
+                        if (name.isNotBlank()) {
+                            cm.setCookie(
+                                "https://javdb.com",
+                                "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; Domain=javdb.com"
+                            )
+                        }
+                    }
+                    cm.flush()
+                    status = "已退出 JavDB 官方账号"
+                })
+            }
+            if (status.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    // 隐藏 WebView：同步收藏时复用登录 Cookie
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webViewClient = WebViewClient()
+                syncWebView = this
+            }
+        },
+        modifier = Modifier.size(1.dp)
+    )
+
+    if (showLogin) {
+        Dialog(
+            onDismissRequest = { showLogin = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("登录 JavDB 官方账号", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassChip(text = "完成并同步", selected = true, onClick = {
+                            CookieManager.getInstance().flush()
+                            showLogin = false
+                            syncFavorites()
+                        })
+                        GlassChip(text = "关闭", onClick = { showLogin = false })
+                    }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webViewClient = WebViewClient()
+                            loadUrl("https://javdb.com/login")
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+private val JAVDB_FAV_JS = """
+(function(){
+  var isLogin=/\/login/.test(location.pathname)||!!document.querySelector('input[type=password]');
+  var seen={}, out=[];
+  var anchors=document.querySelectorAll('a[href*="/v/"]');
+  for(var i=0;i<anchors.length;i++){
+    var a=anchors[i];
+    var m=(a.href||'').match(/\/v\/([A-Za-z0-9]+)/);
+    if(!m||seen[m[1]]) continue;
+    var img=a.querySelector('img');
+    var node=a, text='';
+    for(var d=0;d<4&&node;d++){ node=node.parentElement; if(node) text=node.innerText||''; if(text.length>10) break; }
+    var lines=text.split('\n').map(function(x){return x.trim();}).filter(function(x){return x.length>2;});
+    var title=(img&&img.alt)?img.alt:(lines.length?lines[0]:m[1]);
+    if(title.trim().length<3) continue;
+    seen[m[1]]=1;
+    out.push({code:m[1],title:title,thumb:img?(img.getAttribute('data-src')||img.src||''):''});
+    if(out.length>=200) break;
+  }
+  return JSON.stringify({items:out,login:isLogin});
+})()
+""".trimIndent()

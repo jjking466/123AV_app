@@ -29,8 +29,8 @@ android {
         applicationId = "com.android123av.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.1.6"
+        versionCode = 16
+        versionName = "1.1.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

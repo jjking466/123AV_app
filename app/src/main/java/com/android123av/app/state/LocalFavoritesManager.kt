@@ -64,6 +64,22 @@ object LocalFavoritesManager {
         return nowFavorite
     }
 
+    /** 批量合并收藏（JavDB 官方收藏同步），返回新增条数。 */
+    fun addAll(videos: List<Video>): Int {
+        val key = currentKey()
+        val list = load(key).toMutableList()
+        val known = list.map { it.id }.toHashSet()
+        var added = 0
+        videos.forEach { v ->
+            if (v.id.isNotBlank() && known.add(v.id)) {
+                list.add(Video(id = v.id, title = v.title, duration = v.duration, thumbnailUrl = v.thumbnailUrl))
+                added++
+            }
+        }
+        if (added > 0) { save(key, list); version++ }
+        return added
+    }
+
     fun remove(videoId: String) {
         val key = currentKey()
         save(key, load(key).filter { it.id != videoId })

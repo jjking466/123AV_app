@@ -1,13 +1,19 @@
 package com.android123av.app.screens
 
 import android.content.Intent
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,7 +23,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -31,11 +40,57 @@ import com.android123av.app.download.DownloadDatabase
 import com.android123av.app.download.DownloadStatus
 import com.android123av.app.download.DownloadTask
 import com.android123av.app.download.M3U8DownloadManager
+import com.android123av.app.ui.GlassColors
+import com.android123av.app.ui.glassPressClickable
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
+
+/**
+ * 下载管理页（iOS 26 Liquid Glass 重做）：
+ * 玻璃层用高不透明度染色（浅色 0.78 / 深色 0.62）+ 顶部镜面高光 +
+ * 1dp 高光描边 + accent 柔和阴影，自定义背景透出但文字始终清晰；
+ * 进度条为玻璃轨道 + accent 渐变填充 + 高光带。
+ */
+@Composable
+private fun Modifier.downloadGlass(
+    shape: Shape,
+    selected: Boolean = false,
+    elevation: androidx.compose.ui.unit.Dp = 6.dp
+): Modifier {
+    val dark = isSystemInDarkTheme()
+    val base = when {
+        selected -> GlassColors.Accent.copy(alpha = if (dark) 0.82f else 0.88f)
+        dark -> Color(0xFF2A2230).copy(alpha = 0.62f)
+        else -> Color.White.copy(alpha = 0.78f)
+    }
+    val sheen = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.20f else 0.45f),
+            Color.White.copy(alpha = 0.06f),
+            Color.White.copy(alpha = 0f)
+        )
+    )
+    val highlight = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.55f else 0.95f),
+            GlassColors.Accent.copy(alpha = 0.30f),
+            Color.White.copy(alpha = if (dark) 0.28f else 0.55f)
+        )
+    )
+    return this
+        .shadow(
+            elevation, shape,
+            ambientColor = GlassColors.Accent.copy(alpha = 0.16f),
+            spotColor = GlassColors.Accent.copy(alpha = 0.16f)
+        )
+        .clip(shape)
+        .background(base, shape)
+        .background(sheen, shape)
+        .border(1.dp, highlight, shape)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,44 +99,52 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    
+
     val downloadManager = remember { M3U8DownloadManager(context) }
     val database = remember { DownloadDatabase.getInstance(context) }
     val downloadTaskDao = remember { database.downloadTaskDao() }
-    
+
     var downloadTasks by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var taskToDelete by remember { mutableStateOf<DownloadTask?>(null) }
-    
+
     LaunchedEffect(Unit) {
         downloadTaskDao.getAllTasks().collectLatest { tasks ->
             downloadTasks = tasks
         }
     }
-    
-    val downloadingTasks = downloadTasks.filter { 
-        it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING 
+
+    val downloadingTasks = downloadTasks.filter {
+        it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING
     }
     val completedTasks = downloadTasks.filter { it.status == DownloadStatus.COMPLETED }
     val pausedTasks = downloadTasks.filter { it.status == DownloadStatus.PAUSED }
     val failedTasks = downloadTasks.filter { it.status == DownloadStatus.FAILED }
-    
+
     val tabs = listOf(
         DownloadTabInfo("下载中", Icons.Default.CloudDownload, downloadingTasks.size, downloadingTasks),
         DownloadTabInfo("已完成", Icons.Default.DownloadDone, completedTasks.size, completedTasks),
         DownloadTabInfo("已暂停", Icons.Default.Pause, pausedTasks.size, pausedTasks),
         DownloadTabInfo("失败", Icons.Default.Error, failedTasks.size, failedTasks)
     )
-    
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("下载管理") },
+                title = { Text("下载管理", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .size(42.dp)
+                            .downloadGlass(CircleShape, elevation = 4.dp)
+                            .glassPressClickable(CircleShape) { onBack() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回"
+                            contentDescription = "返回",
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 },
@@ -102,9 +165,9 @@ fun DownloadsScreen(
                 selectedIndex = selectedTab,
                 onTabSelected = { selectedTab = it }
             )
-            
+
             val currentTasks = tabs[selectedTab].tasks
-            
+
             if (currentTasks.isEmpty()) {
                 EmptyState(
                     icon = when (selectedTab) {
@@ -123,8 +186,8 @@ fun DownloadsScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(
                         items = currentTasks,
@@ -152,19 +215,21 @@ fun DownloadsScreen(
                             }
                         )
                     }
-                    
+
                     item {
-                        Spacer(modifier = Modifier.height(80.dp))
+                        Spacer(modifier = Modifier.height(96.dp))
                     }
                 }
             }
         }
     }
-    
+
     if (taskToDelete != null) {
         AlertDialog(
             onDismissRequest = { taskToDelete = null },
-            title = { Text("确认删除") },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("确认删除", fontWeight = FontWeight.Bold) },
             text = {
                 Text("确定要删除\"${taskToDelete?.title}\"吗？此操作不可恢复。")
             },
@@ -209,7 +274,7 @@ private fun DownloadCategoryTabs(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         tabs.forEachIndexed { index, tab ->
@@ -228,51 +293,106 @@ private fun DownloadCategoryChip(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        animationSpec = tween(300),
-        label = "chipBackground"
-    )
-
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = tween(300),
+        targetValue = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween<Color>(250),
         label = "chipContent"
     )
-
-    Surface(
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(20.dp),
-        color = backgroundColor
+            .downloadGlass(RoundedCornerShape(50), selected = isSelected, elevation = if (isSelected) 8.dp else 4.dp)
+            .glassPressClickable(RoundedCornerShape(50)) { onClick() }
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = tab.icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = contentColor
+        Icon(
+            imageVector = tab.icon,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = contentColor
+        )
+        Text(
+            text = "${tab.title} (${tab.count})",
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = contentColor,
+            style = MaterialTheme.typography.labelLarge
+        )
+    }
+}
+
+/** 玻璃进度条：半透明轨道 + accent 渐变填充 + 顶部高光，进度变化平滑动画。 */
+@Composable
+private fun GlassProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    val dark = isSystemInDarkTheme()
+    val animated by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween<Float>(400),
+        label = "downloadProgress"
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f))
+            .border(
+                0.5.dp,
+                Color.White.copy(alpha = if (dark) 0.35f else 0.70f),
+                RoundedCornerShape(50)
             )
-            Text(
-                text = "${tab.title} (${tab.count})",
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor,
-                style = MaterialTheme.typography.labelLarge
-            )
+    ) {
+        if (animated > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animated)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                GlassColors.Accent.copy(alpha = 0.85f),
+                                GlassColors.Accent
+                            )
+                        )
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.5f)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0f))
+                            )
+                        )
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun GlassIconButton(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp = 42.dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .downloadGlass(CircleShape, elevation = 4.dp)
+            .glassPressClickable(CircleShape) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            modifier = Modifier.size(20.dp),
+            tint = tint
+        )
     }
 }
 
@@ -284,23 +404,23 @@ private fun DownloadTaskCard(
     onCancel: () -> Unit,
     onOpen: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.Transparent
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .downloadGlass(RoundedCornerShape(26.dp), elevation = 7.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(80.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .size(84.dp)
+                    .shadow(4.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
@@ -309,29 +429,36 @@ private fun DownloadTaskCard(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
-                
+
                 when (task.status) {
                     DownloadStatus.DOWNLOADING -> {
-                        CircularProgressIndicator(
-                            progress = { task.progress / 100f },
-                            modifier = Modifier.fillMaxSize(),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = Color.Black.copy(alpha = 0.3f),
-                            strokeWidth = 3.dp,
-                            strokeCap = StrokeCap.Round
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                progress = { task.progress / 100f },
+                                modifier = Modifier.size(44.dp),
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.30f),
+                                strokeWidth = 4.dp,
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
                     }
                     DownloadStatus.COMPLETED -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.4f)),
+                                .background(Color.Black.copy(alpha = 0.35f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(34.dp),
                                 tint = Color.White
                             )
                         }
@@ -340,13 +467,13 @@ private fun DownloadTaskCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.4f)),
+                                .background(Color.Black.copy(alpha = 0.35f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Pause,
                                 contentDescription = null,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(34.dp),
                                 tint = Color.White
                             )
                         }
@@ -355,42 +482,37 @@ private fun DownloadTaskCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.4f)),
+                                .background(Color.Black.copy(alpha = 0.35f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Error,
                                 contentDescription = null,
-                                modifier = Modifier.size(32.dp),
-                                tint = Color.Red
+                                modifier = Modifier.size(34.dp),
+                                tint = Color(0xFFFF6B6B)
                             )
                         }
                     }
                     else -> {}
                 }
             }
-            
-            Spacer(modifier = Modifier.width(12.dp))
-            
+
+            Spacer(modifier = Modifier.width(14.dp))
+
             Column(
                 modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = task.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                
-                Spacer(modifier = Modifier.height(6.dp))
-                
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 when (task.status) {
                     DownloadStatus.DOWNLOADING -> {
                         Row(
@@ -401,13 +523,15 @@ private fun DownloadTaskCard(
                             Text(
                                 text = task.progressDisplay,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.primary
+                                fontWeight = FontWeight.Bold,
+                                color = GlassColors.Accent
                             )
                         }
-                        
-                        Spacer(modifier = Modifier.height(4.dp))
-                        
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        GlassProgressBar(progress = task.progress / 100f)
+                        Spacer(modifier = Modifier.height(6.dp))
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -416,17 +540,15 @@ private fun DownloadTaskCard(
                             Text(
                                 text = task.speedDisplay,
                                 style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = "${DownloadTask.formatBytes(task.downloadedBytes)} / ${DownloadTask.formatBytes(task.totalBytes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = "${DownloadTask.formatBytes(task.downloadedBytes)} / ${DownloadTask.formatBytes(task.totalBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
                         }
                     }
                     DownloadStatus.COMPLETED -> {
@@ -442,15 +564,12 @@ private fun DownloadTaskCard(
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
                             }
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = DownloadTask.formatBytes(task.totalBytes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = DownloadTask.formatBytes(task.totalBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
                         }
                     }
                     DownloadStatus.PAUSED -> {
@@ -462,113 +581,90 @@ private fun DownloadTaskCard(
                             Text(
                                 text = task.progressDisplay,
                                 style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = "${DownloadTask.formatBytes(task.downloadedBytes)} / ${DownloadTask.formatBytes(task.totalBytes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                )
-                            }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        GlassProgressBar(progress = task.progress / 100f)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "${DownloadTask.formatBytes(task.downloadedBytes)} / ${DownloadTask.formatBytes(task.totalBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                     DownloadStatus.FAILED -> {
                         StatusBadge(status = task.status)
                         task.errorMessage?.let { error ->
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     DownloadStatus.PENDING -> {
                         StatusBadge(status = task.status)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        GlassProgressBar(progress = 0f)
                     }
                 }
-                
-                Spacer(modifier = Modifier.height(4.dp))
-                
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 Text(
                     text = formatDate(task.createdAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                 )
             }
-            
+
+            Spacer(modifier = Modifier.width(10.dp))
+
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (task.status) {
                     DownloadStatus.DOWNLOADING -> {
-                        FilledTonalIconButton(
-                            onClick = onPause,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Pause,
-                                contentDescription = "暂停",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        GlassIconButton(
+                            icon = Icons.Default.Pause,
+                            description = "暂停",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            onClick = onPause
+                        )
                     }
                     DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
-                        FilledTonalIconButton(
-                            onClick = onResume,
-                            modifier = Modifier.size(40.dp),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "继续",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        GlassIconButton(
+                            icon = Icons.Default.PlayArrow,
+                            description = "继续",
+                            tint = GlassColors.Accent,
+                            onClick = onResume
+                        )
                     }
                     DownloadStatus.COMPLETED -> {
-                        FilledTonalIconButton(
-                            onClick = onOpen,
-                            modifier = Modifier.size(40.dp),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = "播放",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        GlassIconButton(
+                            icon = Icons.Default.PlayCircle,
+                            description = "播放",
+                            tint = GlassColors.Accent,
+                            onClick = onOpen
+                        )
                     }
                     else -> {}
                 }
-                
-                IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "删除",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+
+                GlassIconButton(
+                    icon = Icons.Default.DeleteOutline,
+                    description = "删除",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 38.dp,
+                    onClick = onCancel
+                )
             }
         }
     }
@@ -584,7 +680,7 @@ private fun StatusBadge(status: DownloadStatus) {
         )
         DownloadStatus.DOWNLOADING -> Triple(
             Icons.Default.Download,
-            MaterialTheme.colorScheme.primary,
+            GlassColors.Accent,
             "下载中"
         )
         DownloadStatus.PAUSED -> Triple(
@@ -603,54 +699,67 @@ private fun StatusBadge(status: DownloadStatus) {
             "失败"
         )
     }
-    
-    Surface(
-        shape = RoundedCornerShape(4.dp),
-        color = color.copy(alpha = 0.15f)
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.20f))
+            .border(0.5.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = color
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = color
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = color
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = color
+        )
     }
 }
 
 @Composable
 private fun EmptyState(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     message: String
 ) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
+            modifier = Modifier
+                .downloadGlass(RoundedCornerShape(32.dp), elevation = 7.dp)
+                .padding(horizontal = 40.dp, vertical = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .downloadGlass(CircleShape, elevation = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                    tint = GlassColors.Accent
+                )
+            }
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }

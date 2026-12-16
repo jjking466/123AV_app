@@ -71,7 +71,8 @@ data class Video(
     val videoUrl: String? = null,
     val details: VideoDetails? = null,
     val favouriteCount: Int = 0,
-    val parts: List<VideoPart> = emptyList()
+    val parts: List<VideoPart> = emptyList(),
+    val playable: Boolean = false
 ) : Parcelable {
     @Suppress("DEPRECATION")
     constructor(parcel: Parcel) : this(
@@ -82,7 +83,8 @@ data class Video(
         parcel.readString(),
         parcel.readParcelable(VideoDetails::class.java.classLoader),
         parcel.readInt(),
-        parcel.createTypedArrayList(VideoPart.CREATOR) ?: emptyList()
+        parcel.createTypedArrayList(VideoPart.CREATOR) ?: emptyList(),
+        parcel.readByte() != 0.toByte()
     )
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {
@@ -94,6 +96,7 @@ data class Video(
         parcel.writeParcelable(details, flags)
         parcel.writeInt(favouriteCount)
         parcel.writeTypedList(parts)
+        parcel.writeByte(if (playable) 1 else 0)
     }
 
     override fun describeContents(): Int {
