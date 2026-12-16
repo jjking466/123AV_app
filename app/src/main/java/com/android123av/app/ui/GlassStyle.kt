@@ -234,21 +234,53 @@ fun Modifier.glassCapsule(selected: Boolean = false): Modifier =
 fun Modifier.glassCircle(tint: Color? = null): Modifier =
     glassSurface(CircleShape, tint, elevation = 4.dp)
 
-/** 底部导航玻璃：比普通玻璃更不透明，保证图标文字清晰。 */
+/**
+ * 底部导航渐变玻璃：粉紫渐变半透明（非实色块），与全局流动/自定义背景
+ * 渐变融合，高光描边；透明度足够保证图标文字清晰。
+ */
 @Composable
-fun Modifier.glassNav(): Modifier {
+fun Modifier.glassNav(): Modifier = glassNavGradient(RoundedCornerShape(50))
+
+/** 底栏独立搜索圆钮：与胶囊一致的粉紫渐变玻璃。 */
+@Composable
+fun Modifier.glassNavCircle(): Modifier = glassNavGradient(CircleShape)
+
+@Composable
+private fun Modifier.glassNavGradient(shape: Shape): Modifier {
     val dark = isSystemInDarkTheme()
-    val shape = RoundedCornerShape(50)
-    val base = if (dark) Color(0xFF2A2230).copy(alpha = 0.72f)
-    else Color.White.copy(alpha = 0.68f)
+    val gradient = if (dark) {
+        Brush.linearGradient(
+            listOf(
+                Color(0xFF5B2A4A).copy(alpha = 0.62f),
+                Color(0xFF3A2A5E).copy(alpha = 0.58f),
+                Color(0xFF2A2230).copy(alpha = 0.66f)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(
+                Color(0xFFFFD6E4).copy(alpha = 0.58f),
+                Color(0xFFE3D7FF).copy(alpha = 0.52f),
+                Color(0xFFCFE4FF).copy(alpha = 0.55f)
+            )
+        )
+    }
+    val sheen = Brush.verticalGradient(
+        listOf(Color.White.copy(alpha = if (dark) 0.18f else 0.42f), Color.White.copy(alpha = 0f))
+    )
     val highlight = Brush.linearGradient(
-        listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.2f))
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.55f else 0.95f),
+            GlassColors.Accent.copy(alpha = 0.35f),
+            Color.White.copy(alpha = if (dark) 0.30f else 0.55f)
+        )
     )
     return this
-        .shadow(10.dp, shape, ambientColor = GlassColors.Accent.copy(alpha = 0.20f),
-            spotColor = GlassColors.Accent.copy(alpha = 0.20f))
+        .shadow(10.dp, shape, ambientColor = GlassColors.Accent.copy(alpha = 0.22f),
+            spotColor = GlassColors.Accent.copy(alpha = 0.22f))
         .clip(shape)
-        .background(base, shape)
+        .background(gradient, shape)
+        .background(sheen, shape)
         .border(1.dp, highlight, shape)
 }
 

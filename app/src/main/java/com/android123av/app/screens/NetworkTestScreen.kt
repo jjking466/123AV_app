@@ -16,6 +16,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import com.android123av.app.ui.GlassBackground
+import com.android123av.app.ui.GlassChip
+import com.android123av.app.ui.GlassColors
+import com.android123av.app.ui.glassCapsule
+import com.android123av.app.ui.glassCard
+import com.android123av.app.ui.glassCircle
 import com.android123av.app.network.SiteManager
 import com.android123av.app.network.VideoSite
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +92,7 @@ fun NetworkTestScreen(
         endpoints = SiteManager.availableSites.map { site ->
             NetworkEndpoint(
                 name = site.name,
-                url = "${site.baseUrl}/cn",
+                url = "${site.baseUrl}${site.testPath}",
                 description = site.description
             )
         }
@@ -148,7 +165,7 @@ fun NetworkTestScreen(
                         endpoints = SiteManager.availableSites.map { site ->
                             NetworkEndpoint(
                                 name = site.name,
-                                url = "${site.baseUrl}/cn",
+                                url = "${site.baseUrl}${site.testPath}",
                                 description = site.description
                             )
                         }
@@ -517,7 +534,7 @@ private suspend fun testAllEndpoints(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun SiteSelectionCard(
     selectedSite: VideoSite?,
@@ -525,89 +542,238 @@ private fun SiteSelectionCard(
     onExpandedChange: (Boolean) -> Unit,
     onSiteSelected: (VideoSite) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
-        )
+    var version by remember { mutableIntStateOf(0) }
+    var showHidden by remember { mutableStateOf(false) }
+    var menuSite by remember { mutableStateOf<VideoSite?>(null) }
+    val pinned = remember(version) { SiteManager.pinnedSiteIds() }
+    val hidden = remember(version) { SiteManager.hiddenSiteIds() }
+    val ordered = remember(version, showHidden) {
+        val all = SiteManager.availableSites
+        val visible = all.filter { showHidden || it.id !in hidden || it.id == selectedSite?.id }
+        visible.sortedWith(compareByDescending<VideoSite> { it.id in pinned }
+            .thenBy { all.indexOf(it) })
+    }
+    val pageSize = 9
+    val pages = ordered.chunked(pageSize).ifEmpty { listOf(emptyList()) }
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = Modifier.fillMaxWidth().glassCard(24.dp).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = onExpandedChange
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Wifi,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "切换站点",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "选择站点",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = selectedSite?.name ?: "加载中...",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
-                    contentDescription = if (expanded) "收起" else "展开",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(
+                    text = "点击切换 · 长按置顶或隐藏",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { onExpandedChange(false) }
+            Box(
+                modifier = Modifier.glassCapsule(selected = true)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                SiteManager.availableSites.forEach { site ->
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = site.name,
-                                    fontWeight = if (site.id == selectedSite?.id) FontWeight.Bold else FontWeight.Normal
-                                )
-                                if (site.isDefault) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "(默认)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            onSiteSelected(site)
-                            onExpandedChange(false)
-                        },
-                        leadingIcon = {
-                            if (site.id == selectedSite?.id) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        },
-                        contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
+                Text(
+                    text = "${SiteManager.availableSites.size} 个站点",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+            }
+        }
+
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { pageIndex ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                pages[pageIndex].chunked(3).forEach { rowSites ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowSites.forEach { site ->
+                            SiteGridCard(
+                                site = site,
+                                selected = site.id == selectedSite?.id,
+                                pinned = site.id in pinned,
+                                hiddenSite = site.id in hidden,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onSiteSelected(site) },
+                                onLongClick = { menuSite = site }
+                            )
+                        }
+                        repeat(3 - rowSites.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+
+        if (pages.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = {
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            (pagerState.currentPage - 1).coerceAtLeast(0)
+                        )
+                    }
+                }) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一页")
+                }
+                pages.indices.forEach { i ->
+                    Box(
+                        modifier = Modifier.padding(horizontal = 3.dp)
+                            .size(if (i == pagerState.currentPage) 9.dp else 7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (i == pagerState.currentPage) GlassColors.Accent
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            )
                     )
                 }
+                IconButton(onClick = {
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            (pagerState.currentPage + 1).coerceAtMost(pages.size - 1)
+                        )
+                    }
+                }) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一页")
+                }
+            }
+        }
+
+        if (hidden.isNotEmpty()) {
+            GlassChip(
+                text = if (showHidden) "收起隐藏站点" else "显示隐藏站点（${hidden.size}）",
+                selected = showHidden,
+                onClick = { showHidden = !showHidden }
+            )
+        }
+    }
+
+    menuSite?.let { site ->
+        AlertDialog(
+            onDismissRequest = { menuSite = null },
+            title = { Text(site.name) },
+            text = { Text("选择操作") },
+            confirmButton = {
+                TextButton(onClick = {
+                    SiteManager.togglePinned(site.id); version++; menuSite = null
+                }) {
+                    Text(if (site.id in pinned) "取消置顶" else "置顶")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        SiteManager.toggleHidden(site.id); version++; menuSite = null
+                    }) {
+                        Text(if (site.id in hidden) "取消隐藏" else "隐藏")
+                    }
+                    TextButton(onClick = { menuSite = null }) { Text("取消") }
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SiteGridCard(
+    site: VideoSite,
+    selected: Boolean,
+    pinned: Boolean,
+    hiddenSite: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(104.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .then(if (selected) Modifier.border(1.5.dp, GlassColors.Accent, RoundedCornerShape(20.dp))
+                  else Modifier.glassCard(20.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        if (selected) {
+            // 选中高亮背景 = 当前全局背景（自定义图片/流动颜色）+ 玻璃描边
+            GlassBackground(modifier = Modifier.fillMaxSize()) {}
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(GlassColors.Accent.copy(alpha = 0.22f))
+            )
+            Box(
+                modifier = Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.38f))
+                    )
+                )
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxSize().padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier.size(44.dp).glassCircle(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = site.name.take(1),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = GlassColors.AccentDeep
+                )
+                AsyncImage(
+                    model = site.baseUrl + "/favicon.ico",
+                    contentDescription = site.name,
+                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = site.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            if (pinned || hiddenSite || site.isDefault) {
+                Text(
+                    text = listOfNotNull(
+                        if (pinned) "置顶" else null,
+                        if (hiddenSite) "已隐藏" else null,
+                        if (site.isDefault) "默认" else null
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) Color.White.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    .size(22.dp).clip(CircleShape)
+                    .background(GlassColors.Accent),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Check, contentDescription = "当前站点",
+                    tint = Color.White, modifier = Modifier.size(14.dp)
+                )
             }
         }
     }

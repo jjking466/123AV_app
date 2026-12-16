@@ -12,7 +12,8 @@ data class VideoSite(
     val name: String,
     val baseUrl: String,
     val description: String,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val testPath: String = "/cn"
 )
 
 object SiteManager {
@@ -38,7 +39,178 @@ object SiteManager {
             id = "missav_ws",
             name = "MissAV",
             baseUrl = "https://missav.ws",
-            description = "MissAV（网页版）"
+            description = "MissAV（原生玻璃）"
+        ),
+        VideoSite(
+            id = "javdb_com",
+            name = "JavDB",
+            baseUrl = "https://javdb.com",
+            description = "JavDB 番号资料库（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "aplovesoon_com",
+            name = "AVPorn",
+            baseUrl = "https://aplovesoon.com",
+            description = "aplovesoon（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "hohoj_tv",
+            name = "HoHoJ",
+            baseUrl = "https://hohoj.tv",
+            description = "HoHoJ（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "mjv001_com",
+            name = "MJV",
+            baseUrl = "https://mjv001.com",
+            description = "MJV（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "jable_tv",
+            name = "Jable",
+            baseUrl = "https://jable.tv",
+            description = "Jable（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "jav_guru",
+            name = "JavGuru",
+            baseUrl = "https://jav.guru",
+            description = "JavGuru（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "javdock_com",
+            name = "JavDock",
+            baseUrl = "https://www.javdock.com",
+            description = "JavDock（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "javmost_ws",
+            name = "JavMost",
+            baseUrl = "https://www.javmost.ws",
+            description = "JavMost（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "cosplaytele_com",
+            name = "Cosplaytele",
+            baseUrl = "https://cosplaytele.com",
+            description = "Cosplaytele（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "rouvod_xyz",
+            name = "肉视频",
+            baseUrl = "https://rouvod.xyz",
+            description = "肉视频（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "supjav_com",
+            name = "SupJav",
+            baseUrl = "https://supjav.com",
+            description = "SupJav（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "javchu_com",
+            name = "JavChu",
+            baseUrl = "https://javchu.com",
+            description = "JavChu（原生玻璃）",
+            testPath = "/"
+        ),
+        VideoSite(
+            id = "coser_tv",
+            name = "Coser",
+            baseUrl = "https://coser.tv",
+            description = "Coser（原生玻璃）",
+            testPath = "/zh-hans/"
+        ),
+        VideoSite(
+            id = "wumaobi_com", name = "无毛逼", baseUrl = "https://wumaobi.com",
+            description = "无毛逼（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "cospuri_com", name = "Cospuri", baseUrl = "https://www.cospuri.com",
+            description = "Cospuri（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "legsjapan_com", name = "LegsJapan", baseUrl = "https://www.legsjapan.com",
+            description = "LegsJapan（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "javbus_com", name = "JavBus", baseUrl = "https://www.javbus.com",
+            description = "JavBus（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "kissjav_li", name = "KissJAV", baseUrl = "https://kissjav.li",
+            description = "KissJAV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "kanav_ad", name = "KanAV", baseUrl = "https://kanav.ad",
+            description = "KanAV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "pornbest_org", name = "PornBest", baseUrl = "https://pornbest.org",
+            description = "PornBest（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "hpjav_com", name = "HPJAV", baseUrl = "https://hpjav.com",
+            description = "HPJAV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "jav777_xyz", name = "JAV777", baseUrl = "https://jav777.xyz",
+            description = "JAV777（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "helloavgirls_com", name = "HelloAVGirls", baseUrl = "https://helloavgirls.com",
+            description = "HelloAVGirls（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "91porna_com", name = "91Porna", baseUrl = "https://91porna.com",
+            description = "91Porna（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "dfjav_com", name = "飞机AV", baseUrl = "https://dfjav.com",
+            description = "飞机AV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "someav_com", name = "SomeAV", baseUrl = "https://someav.com",
+            description = "SomeAV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "porn87_tv", name = "Porn87", baseUrl = "https://porn87.tv",
+            description = "Porn87（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "playav_tv", name = "PlayAV", baseUrl = "https://playav.tv",
+            description = "PlayAV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "69vj_com", name = "69VJ", baseUrl = "https://69vj.com",
+            description = "69VJ（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "airav_io", name = "AirAV", baseUrl = "https://airav.io",
+            description = "AirAV（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "xmorex_com", name = "XMoreX", baseUrl = "https://cn.xmorex.com",
+            description = "XMoreX（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "javrate_com", name = "JavRate", baseUrl = "https://javrate.com",
+            description = "JavRate（原生玻璃）", testPath = "/"
+        ),
+        VideoSite(
+            id = "melonstube_com", name = "MelonsTube", baseUrl = "https://melonstube.com",
+            description = "MelonsTube（原生玻璃）", testPath = "/"
         )
         // 1av.to 已变为迁移公告页（无视频列表），2026-12 移除；
         // 已保存旧站点 ID 的用户经 loadSelectedSite 回退到默认站。
@@ -103,6 +275,26 @@ object SiteManager {
 
     fun getCurrentSiteId(): String {
         return _selectedSite.value.id
+    }
+
+    fun pinnedSiteIds(): Set<String> =
+        sharedPreferences?.getString("site_pinned_ids", "")?.split(",")
+            ?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+
+    fun hiddenSiteIds(): Set<String> =
+        sharedPreferences?.getString("site_hidden_ids", "")?.split(",")
+            ?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+
+    fun togglePinned(siteId: String) {
+        val current = pinnedSiteIds().toMutableSet()
+        if (!current.add(siteId)) current.remove(siteId)
+        sharedPreferences?.edit()?.putString("site_pinned_ids", current.joinToString(","))?.apply()
+    }
+
+    fun toggleHidden(siteId: String) {
+        val current = hiddenSiteIds().toMutableSet()
+        if (!current.add(siteId)) current.remove(siteId)
+        sharedPreferences?.edit()?.putString("site_hidden_ids", current.joinToString(","))?.apply()
     }
 
     fun isMissAv(): Boolean = _selectedSite.value.id == "missav_ws"

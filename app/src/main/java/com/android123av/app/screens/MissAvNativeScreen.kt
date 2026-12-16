@@ -196,7 +196,15 @@ fun MissAvNativeScreen() {
 
     var webView by remember { mutableStateOf<WebView?>(null) }
     var interceptedStream by remember { mutableStateOf<String?>(null) }
-    var category by remember { mutableStateOf(MISSAV_CATEGORIES[0]) }
+    var category by remember {
+        val pending = MissAvCategoryTrigger.consume()
+        mutableStateOf(
+            pending?.let { (name, path) ->
+                MISSAV_CATEGORIES.firstOrNull { it.path == path }
+                    ?: MissAvCategory(name, path)
+            } ?: MISSAV_CATEGORIES[0]
+        )
+    }
     var page by remember { mutableIntStateOf(1) }
     var totalPages by remember { mutableIntStateOf(1) }
     var videos by remember { mutableStateOf<List<Video>>(emptyList()) }

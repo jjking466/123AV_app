@@ -22,7 +22,7 @@ object SearchHistoryManager {
         val historyJson = sharedPreferences?.getString(AppConstants.KEY_SEARCH_HISTORY, "") ?: ""
         searchHistory = if (historyJson.isNotEmpty()) {
             try {
-                historyJson.split("|").filter { it.isNotEmpty() }
+                historyJson.split("|").filter { it.isNotEmpty() }.distinct()
             } catch (e: Exception) {
                 emptyList()
             }
@@ -34,12 +34,8 @@ object SearchHistoryManager {
     fun addSearchHistory(query: String) {
         if (query.isEmpty()) return
         
-        val newHistory = if (query in searchHistory) {
-            val filtered = searchHistory.filter { it != query }
-            listOf(query) + filtered
-        } else {
-            listOf(query) + searchHistory.take(AppConstants.MAX_SEARCH_HISTORY)
-        }
+        // 无上限：全部保留，去重、最近优先
+        val newHistory = listOf(query) + searchHistory.filter { it != query }
         
         searchHistory = newHistory
         saveSearchHistory()

@@ -474,7 +474,7 @@ fun VideoPlayerScreen(
             try {
                 val videoUrlDeferred = async {
                     val cachedUrl = video.videoUrl
-                    if (video.id.startsWith("missav_ws:") && cachedUrl.isNullOrBlank()) {
+                    if (video.id.contains(":") && cachedUrl.isNullOrBlank()) {
                         // MissAV 收藏条目不存播放流（token 会过期），需从 MissAV 页重新解析
                         Log.e("VideoPlayer", "MissAV 条目需从 MissAV 页面打开播放")
                         null
@@ -497,14 +497,14 @@ fun VideoPlayerScreen(
                 
                 val detailsDeferred = async {
                     // MissAV 详情已在原生页提取传入，不走 123AV 接口
-                    video.details ?: if (video.id.startsWith("missav_ws:")) null
+                    video.details ?: if (video.id.contains(":")) null
                     else fetchVideoDetails(video.id)
                 }
                 
                 val partsDeferred = async {
                     try {
                         // MissAV 无分集接口，直接用传入 parts（通常为空）
-                        if (video.id.startsWith("missav_ws:")) {
+                        if (video.id.contains(":")) {
                             return@async video.parts
                         }
                         val parts = fetchAllVideoParts(context, video.id)
@@ -563,8 +563,8 @@ fun VideoPlayerScreen(
                         Log.d(TAG, "✅ 从视频部分获取到URL: $videoUrl")
                         VideoSessionCache.put(videoIdValue, videoUrl = videoUrl)
                     } else {
-                        errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                        errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                         Log.e("VideoPlayer", "❌ 视频部分中也没有可用的URL")
                     }
@@ -785,8 +785,8 @@ fun VideoPlayerScreen(
                                     videoUrl = firstPartWithUrl.url
                                     Log.d(TAG, "✅ 从视频部分获取到URL: $videoUrl")
                                 } else {
-                                    errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                                    errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                     Log.e("VideoPlayer", "❌ 视频部分中也没有可用的URL")
                                 }
@@ -890,8 +890,8 @@ fun VideoPlayerScreen(
                                                             if (firstPartWithUrl != null) {
                                                                 videoUrl = firstPartWithUrl.url
                                                             } else {
-                                                                errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                                                                errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                                 isLoading = false
                                                                 return@launch
@@ -1071,8 +1071,8 @@ fun VideoPlayerScreen(
                                                                     if (firstPartWithUrl != null) {
                                                                         videoUrl = firstPartWithUrl.url
                                                                     } else {
-                                                                        errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                                                                        errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                                         isLoading = false
                                                                         return@launch
@@ -1217,8 +1217,8 @@ fun VideoPlayerScreen(
                                                             }
                                                             exoPlayer = null
                                                         } else {
-                                                            errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                                                            errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                         }
                                                         isLoading = false
@@ -1361,8 +1361,8 @@ fun VideoPlayerScreen(
                                                                     if (firstPartWithUrl != null) {
                                                                         videoUrl = firstPartWithUrl.url
                                                                     } else {
-                                                                        errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                                                                        errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                                         isLoading = false
                                                                         return@launch
@@ -1501,8 +1501,8 @@ fun VideoPlayerScreen(
                                                         }
                                                         exoPlayer = null
                                                     } else {
-                                                        errorMessage = if (video.id.startsWith("missav_ws:"))
-                            "MissAV 播放地址需重新解析，请从 MissAV 页面打开该视频"
+                                                        errorMessage = if (video.id.contains(":"))
+                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                     }
                                                     isLoading = false

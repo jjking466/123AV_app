@@ -95,6 +95,42 @@ fun MyApplicationApp() {
     val userState = rememberUserState()
     val selectedSite by SiteManager.selectedSite.collectAsState()
     val isMissAv = selectedSite.id == "missav_ws"
+    val extConfig = when (selectedSite.id) {
+        "javdb_com" -> JAVDB_CONFIG
+        "aplovesoon_com" -> APLOVESOON_CONFIG
+        "hohoj_tv" -> HOHOJ_CONFIG
+        "mjv001_com" -> MJV_CONFIG
+        "jable_tv" -> JABLE_CONFIG
+        "jav_guru" -> JAVGURU_CONFIG
+        "javdock_com" -> JAVDOCK_CONFIG
+        "javmost_ws" -> JAVMOST_CONFIG
+        "cosplaytele_com" -> COSPLAYTELE_CONFIG
+        "rouvod_xyz" -> ROUVOD_CONFIG
+        "supjav_com" -> SUPJAV_CONFIG
+        "javchu_com" -> JAVCHU_CONFIG
+        "coser_tv" -> COSER_CONFIG
+        "wumaobi_com" -> WUMAOBI_CONFIG
+        "cospuri_com" -> COSPURI_CONFIG
+        "legsjapan_com" -> LEGSJAPAN_CONFIG
+        "javbus_com" -> JAVBUS_CONFIG
+        "kissjav_li" -> KISSJAV_CONFIG
+        "kanav_ad" -> KANAV_CONFIG
+        "pornbest_org" -> PORNBEST_CONFIG
+        "hpjav_com" -> HPJAV_CONFIG
+        "jav777_xyz" -> JAV777_CONFIG
+        "helloavgirls_com" -> HELLOAVGIRLS_CONFIG
+        "91porna_com" -> PORNA91_CONFIG
+        "dfjav_com" -> DFJAV_CONFIG
+        "someav_com" -> SOMEAV_CONFIG
+        "porn87_tv" -> PORN87_CONFIG
+        "playav_tv" -> PLAYAV_CONFIG
+        "69vj_com" -> VJ69_CONFIG
+        "airav_io" -> AIRAV_CONFIG
+        "xmorex_com" -> XMOREX_CONFIG
+        "javrate_com" -> JAVRATE_CONFIG
+        "melonstube_com" -> MELONSTUBE_CONFIG
+        else -> null
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -148,7 +184,8 @@ fun MyApplicationApp() {
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).nestedScroll(navScrollConnection)) {
         when (appState.currentDestination.value) {
-            AppDestinations.HOME -> if (isMissAv) MissAvNativeScreen() else HomeScreen(
+            AppDestinations.HOME -> if (isMissAv) MissAvNativeScreen()
+            else if (extConfig != null) ExternalSiteScreen(extConfig) else HomeScreen(
                 onVideoClick = { video ->
                     val intent = Intent(context, VideoPlayerActivity::class.java)
                     intent.putExtra("video", video)
@@ -162,7 +199,19 @@ fun MyApplicationApp() {
                     context.startActivity(intent)
                 }
             )
-            AppDestinations.SEARCH -> if (isMissAv) MissAvNativeScreen() else AllVideo(
+            AppDestinations.SEARCH -> if (isMissAv) MissAvOtherScreen(
+                onOpenCategory = { name, path ->
+                    MissAvCategoryTrigger.request(name, path)
+                    appState.navigateTo(AppDestinations.HOME)
+                }
+            )
+            else if (extConfig != null) ExternalOtherScreen(
+                config = extConfig,
+                onOpenCategory = { path ->
+                    ExtCategoryTrigger.request(extConfig.siteId, path)
+                    appState.navigateTo(AppDestinations.HOME)
+                }
+            ) else AllVideo(
                 onNavigateToCategory = { title, href ->
                     val intent = Intent(context, CategoryActivity::class.java)
                     intent.putExtra("categoryTitle", title)

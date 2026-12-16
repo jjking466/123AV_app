@@ -24,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android123av.app.AppDestinations
 import com.android123av.app.ui.GlassColors
-import com.android123av.app.ui.glassCircle
+import com.android123av.app.ui.glassNavCircle
 import com.android123av.app.ui.glassNav
 
 /**
@@ -128,7 +128,7 @@ fun AppNavigationBar(
             Box(
                 modifier = Modifier
                     .size(searchSize)
-                    .glassCircle(tint = GlassColors.Accent)
+                    .glassNavCircle()
                     .clickable { onSearchClick() },
                 contentAlignment = Alignment.Center
             ) {
