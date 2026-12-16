@@ -3,6 +3,7 @@ import SwiftUI
 /// 其他页：导航菜单分组 + 集合入口（类别/女演员/制作商/系列）。
 /// iOS 26 Liquid Glass 玻璃卡片列表，低版本毛玻璃回退。
 struct BrowseView: View {
+    @EnvironmentObject private var siteStore: SiteStore
     @State private var sections: [MenuSection] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -18,7 +19,19 @@ struct BrowseView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                glassSection(title: "集合") {
+                if siteStore.current.kind != .main123 {
+                    glassSection(title: "\(siteStore.current.displayName) 分类") {
+                        ForEach(siteStore.current.categories) { cat in
+                            NavigationLink {
+                                ExtCategoryPage(config: siteStore.current, category: cat)
+                            } label: {
+                                glassRow(title: cat.name)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                glassSection(title: "123AV 集合") {
                     ForEach(collections) { entry in
                         NavigationLink {
                             IndexListView(title: entry.title, path: entry.href)
@@ -209,5 +222,15 @@ struct IndexListView: View {
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "加载失败，请重试"
         }
+    }
+}
+
+/// 外部站分类页（其他页点入，复用 ExtSiteView 并预选分类）。
+struct ExtCategoryPage: View {
+    let config: ExtSiteConfig
+    let category: ExtCategory
+
+    var body: some View {
+        ExtSiteView(config: config, initialCategory: category)
     }
 }

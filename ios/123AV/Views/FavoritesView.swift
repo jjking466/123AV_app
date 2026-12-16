@@ -25,7 +25,7 @@ struct FavoritesView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(favorites.items) { item in
-                            NavigationLink(destination: VideoDetailView(item: item)) {
+                            NavigationLink(destination: destination(for: item)) {
                                 VideoCardView(item: item)
                             }
                             .buttonStyle(.plain)
@@ -44,5 +44,14 @@ struct FavoritesView: View {
         }
         .glassPageBackground()
         .navigationTitle("收藏")
+    }
+
+    @ViewBuilder
+    private func destination(for item: VideoItem) -> some View {
+        if item.siteId == "123av_com" {
+            VideoDetailView(item: item)
+        } else {
+            ExtDetailView(item: item, config: SiteCatalog.config(for: item.siteId))
+        }
     }
 }

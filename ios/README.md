@@ -1,9 +1,13 @@
 # 123AV iOS 版
 
-SwiftUI 原生重写，零第三方依赖，最低 iOS 16。功能与 Android 版核心对齐：
-首页栏目（新发布/最近更新/正在观看/未审查/全部）、搜索、其他（导航菜单与
-类别/女演员/制作商/系列索引）、详情与分集播放（AVPlayer + 直连解析 m3u8）、
-本地收藏、可用性检测。云端登录/收藏接口已变更且带验证码，未做；收藏保存在本机。
+SwiftUI 原生重写，零第三方依赖，最低 iOS 16，iOS 26 Liquid Glass +
+低版本毛玻璃回退。功能与 Android v1.1.4 同步：34 站点（123AV/MissAV +
+32 外部站，MelonsTube 已删除）站点切换（置顶/隐藏）、分类按原站、
+详情多播放源选择（JavGuru/Coser/MJV vfcz 两档/JAV777/91Porna 等）、
+播放失败自动换源/跨源、备用地址轮换、自定义背景（图片/流动颜色）+
+玻璃模糊调节、离线账号 + 本地收藏（按账号隔离）、沉浸式全屏、
+模糊封面加载页、开屏海报墙、搜索历史、可用性检测。直连站 URLSession
+解析，需过验证的站用隐藏 WKWebView 提取，失败回退网页版。
 
 ## 工程
 
@@ -13,12 +17,12 @@ SwiftUI 原生重写，零第三方依赖，最低 iOS 16。功能与 Android �
 ```bash
 brew install xcodegen
 cd ios
-python3 scripts/generate_icon.py   # 生成 App 图标占位图（不入库）
+python3 scripts/generate_icon.py   # 生成 App 图标（粉色女仆播放键，base64 内嵌脚本）
 xcodegen generate
 open 123AV.xcodeproj
 ```
 
-- Bundle ID：`com.jjking466.av123`，显示名 123AV，版本 1.0.0 (1)
+- Bundle ID：`com.jjking466.av123`，显示名 123AV，版本 1.1.4 (2)
 - 站点与 CDN 均为 HTTPS，使用默认 ATS，无例外配置；m3u8 与分片请求带
   User-Agent 与 Referer（embed URL），否则返回 403。
 

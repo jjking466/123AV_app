@@ -1,94 +1,241 @@
+import PhotosUI
 import SwiftUI
 
-/// 我的页：可用性检测 + 关于。Liquid Glass 玻璃卡片。
+/// 我的页：离线账号、外观（背景/模糊/全屏）、可用性检测、关于。
 struct ProfileView: View {
-    @State private var latencyMs: Int?
+    @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var favorites: FavoritesStore
+    @EnvironmentObject private var background: BackgroundStore
+    @EnvironmentObject private var display: DisplayStore
+
+    @State private var username = ""
+    @State private var password = ""
+    @State private var authError: String?
+    @State private var photoItem: PhotosPickerItem?
+    @State private var latencyResults: [String: Int] = [:]
     @State private var isTesting = false
-    @State private var testError: String?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("可用性检测")
-                        .font(.headline)
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("123AV 主站")
-                            Text("https://123av.com/cn")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        if isTesting {
-                            ProgressView()
-                        } else if let latencyMs = latencyMs {
-                            Text("\(latencyMs)ms")
-                                .foregroundColor(latencyMs < 800 ? .green : .orange)
-                                .fontWeight(.semibold)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .glassCapsule(
-                                    tint: (latencyMs < 800 ? Color.green : Color.orange)
-                                        .opacity(0.25)
-                                )
-                        } else if testError != nil {
-                            Text("连接失败")
-                                .foregroundColor(.red)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .glassCapsule(tint: Color.red.opacity(0.2))
-                        }
-                    }
-
-                    Button(isTesting ? "测试中…" : "开始测试") {
-                        Task { await runTest() }
-                    }
-                    .glassButton(prominent: true)
-                    .disabled(isTesting)
-
-                    if let testError = testError {
-                        Text(testError)
-                            .font(.footnote)
-                            .foregroundColor(.red)
-                    }
-                }
-                .padding(18)
-                .glassCard(cornerRadius: 24)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("关于")
-                        .font(.headline)
-                    HStack {
-                        Text("版本")
-                        Spacer()
-                        Text("1.0.0")
-                            .foregroundColor(.secondary)
-                    }
-                    Text("123AV iOS 版（SwiftUI + Liquid Glass）。本应用与 www.123av.com 及其关联方无任何隶属、合作或授权关系；内容来自第三方站点，收藏仅保存在本机。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
-                .padding(18)
-                .glassCard(cornerRadius: 24)
+                accountSection
+                appearanceSection
+                availabilitySection
+                aboutSection
             }
             .padding(16)
         }
         .glassPageBackground()
         .navigationTitle("我的")
+        .onChange(of: photoItem) { item in
+            Task {
+                if let data = try? await item?.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    background.setImage(image)
+                }
+            }
+        }
     }
 
-    private func runTest() async {
+    // MARK: - 离线账号
+
+    private var accountSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("离线账号")
+                .font(.headline)
+            if let user = account.currentUser {
+                HStack {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.title2)
+                        .foregroundColor(.accentColor)
+                    Text(user)
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Button("退出登录") {
+                        account.logout()
+                        favorites.account = nil
+                    }
+                    .glassButton()
+                }
+                Text("收藏按账号隔离保存在本机，无找回密码，请牢记。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else {
+                TextField("用户名（2-20 位）", text: $username)
+                    .textFieldStyle(.roundedBorder)
+                    .autocapitalization(.none)
+                SecureField("密码（6-30 位）", text: $password)
+                    .textFieldStyle(.roundedBorder)
+                if let authError = authError {
+                    Text(authError)
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                }
+                HStack(spacing: 12) {
+                    Button("登录") {
+                        authError = account.verifyAndLogin(
+                            username: username, password: password)
+                        if authError == nil { favorites.account = account.currentUser }
+                    }
+                    .glassButton(prominent: true)
+                    Button("注册并登录") {
+                        authError = account.register(username: username, password: password)
+                        if authError == nil { favorites.account = account.currentUser }
+                    }
+                    .glassButton()
+                }
+                Text("离线账号仅保存在本机，访客收藏登录后自动合并。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(18)
+        .glassCard(cornerRadius: 24)
+    }
+
+    // MARK: - 外观
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("外观")
+                .font(.headline)
+            Picker("背景", selection: $background.mode) {
+                ForEach(BackgroundMode.allCases, id: \.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if background.mode == .flow {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(BackgroundStore.presets) { preset in
+                            Button(preset.name) {
+                                background.presetName = preset.name
+                                background.useCustomColors = false
+                            }
+                            .font(.subheadline)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .foregroundColor(
+                                !background.useCustomColors
+                                    && background.presetName == preset.name
+                                    ? .white : .primary)
+                            .glassCapsule(
+                                tint: !background.useCustomColors
+                                    && background.presetName == preset.name
+                                    ? Color.accentColor : nil,
+                                interactive: true)
+                        }
+                    }
+                }
+                Toggle("自选 3 色", isOn: $background.useCustomColors)
+                if background.useCustomColors {
+                    HStack(spacing: 16) {
+                        ForEach(0..<3, id: \.self) { index in
+                            ColorPicker("", selection: Binding(
+                                get: { background.customColors[index] },
+                                set: { background.customColors[index] = $0 }
+                            ))
+                            .labelsHidden()
+                        }
+                    }
+                }
+            }
+
+            if background.mode == .image {
+                PhotosPicker(selection: $photoItem, matching: .images) {
+                    Label("选择背景图片", systemImage: "photo")
+                }
+                .glassButton()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("玻璃模糊")
+                    Spacer()
+                    Text("\(Int(background.blur))")
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $background.blur, in: 0...30, step: 1)
+            }
+
+            Toggle("沉浸式全屏（隐藏状态栏）", isOn: $display.immersiveFullscreen)
+        }
+        .padding(18)
+        .glassCard(cornerRadius: 24)
+    }
+
+    // MARK: - 可用性检测
+
+    private var availabilitySection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("可用性检测")
+                    .font(.headline)
+                Spacer()
+                Button(isTesting ? "测试中…" : "开始测试") {
+                    Task { await runTests() }
+                }
+                .glassButton(prominent: true)
+                .disabled(isTesting)
+            }
+            ForEach(SiteCatalog.all) { site in
+                HStack {
+                    Text(site.displayName)
+                    Spacer()
+                    if let ms = latencyResults[site.siteId] {
+                        Text(ms < 0 ? "连接失败" : "\(ms)ms")
+                            .font(.footnote)
+                            .fontWeight(.semibold)
+                            .foregroundColor(ms < 0 ? .red : (ms < 800 ? .green : .orange))
+                    } else {
+                        Text("未测试")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .glassCard(cornerRadius: 24)
+    }
+
+    private func runTests() async {
         guard !isTesting else { return }
         isTesting = true
-        testError = nil
         defer { isTesting = false }
-        do {
-            latencyMs = try await SiteAPI.shared.measureLatency()
-        } catch {
-            latencyMs = nil
-            testError = (error as? LocalizedError)?.errorDescription ?? "连接失败"
+        for site in SiteCatalog.all {
+            let start = Date()
+            let url = site.kind == .main123
+                ? "https://123av.com/cn" : site.baseUrl + "/"
+            let ok = await ExtAPI.fetchRaw(url) != nil
+            latencyResults[site.siteId] = ok
+                ? Int(Date().timeIntervalSince(start) * 1000) : -1
         }
+    }
+
+    private var aboutSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("关于")
+                .font(.headline)
+            HStack {
+                Text("版本")
+                Spacer()
+                Text("1.1.4")
+                    .foregroundColor(.secondary)
+            }
+            HStack {
+                Text("站点")
+                Spacer()
+                Text("\(SiteCatalog.all.count) 个")
+                    .foregroundColor(.secondary)
+            }
+            Text("123AV iOS 版（SwiftUI + Liquid Glass），与安卓 v1.1.4 功能同步。本应用与各站点及其关联方无任何隶属、合作或授权关系；内容来自第三方站点，账号与收藏仅保存在本机。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+        .padding(18)
+        .glassCard(cornerRadius: 24)
     }
 }

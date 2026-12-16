@@ -11,7 +11,8 @@ struct VideoDetailView: View {
     @State private var detail: VideoDetail?
     @State private var episodes: [Episode] = []
     @State private var currentEpisode: Episode?
-    @State private var player: AVPlayer?
+    @State private var streamURL: String?
+    @State private var streamReferer: String = ""
     @State private var isLoadingDetail = false
     @State private var isResolvingStream = false
     @State private var errorMessage: String?
@@ -69,9 +70,6 @@ struct VideoDetailView: View {
                 await loadDetail()
             }
         }
-        .onDisappear {
-            player?.pause()
-        }
     }
 
     // MARK: - 播放器区域
@@ -79,22 +77,20 @@ struct VideoDetailView: View {
     @ViewBuilder
     private var playerArea: some View {
         ZStack {
-            Color.black
-            if let player = player {
-                VideoPlayer(player: player)
+            if let streamURL = streamURL {
+                StreamPlayerView(streamURL: streamURL, referer: streamReferer) {
+                    errorMessage = "播放失败，请重试或切换分集"
+                }
+            } else if isResolvingStream || isLoadingDetail {
+                BlurredCoverLoadingView(
+                    coverURL: detail?.coverURL ?? item.coverURL,
+                    text: "正在获取播放地址…")
             } else {
-                VStack(spacing: 10) {
-                    if isResolvingStream || isLoadingDetail {
-                        ProgressView()
-                            .tint(.white)
-                        Text("正在获取播放地址…")
-                            .font(.footnote)
-                            .foregroundColor(.white.opacity(0.8))
-                    } else {
-                        Image(systemName: "play.circle")
-                            .font(.system(size: 44))
-                            .foregroundColor(.white.opacity(0.8))
-                    }
+                ZStack {
+                    Color.black
+                    Image(systemName: "play.circle")
+                        .font(.system(size: 44))
+                        .foregroundColor(.white.opacity(0.8))
                 }
             }
         }
@@ -233,24 +229,10 @@ struct VideoDetailView: View {
         errorMessage = nil
         defer { isResolvingStream = false }
         do {
-            let (streamURL, referer) = try await SiteAPI.shared.resolveStream(episode: episode)
-            // m3u8 与分片必须带 Referer（embed URL）与 UA，否则返回 403。
-            // 注：AVURLAssetHTTPHeaderFieldsKey 常量在当前 SDK 中不在作用域，
-            // 用等价字符串键，功能不变。
-            let asset = AVURLAsset(url: streamURL, options: [
-                "AVURLAssetHTTPHeaderFieldsKey": [
-                    "User-Agent": SiteAPI.userAgent,
-                    "Referer": referer
-                ]
-            ])
-            let playerItem = AVPlayerItem(asset: asset)
-            if let player = player {
-                player.replaceCurrentItem(with: playerItem)
-            } else {
-                player = AVPlayer(playerItem: playerItem)
-            }
+            let (resolvedURL, referer) = try await SiteAPI.shared.resolveStream(episode: episode)
+            streamReferer = referer
+            streamURL = resolvedURL.absoluteString
             currentEpisode = episode
-            player?.play()
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "播放地址获取失败"
         }

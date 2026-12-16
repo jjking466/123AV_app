@@ -135,8 +135,8 @@ struct GlassBackground: View {
 }
 
 extension View {
-    /// 给页面加玻璃衬托背景。
+    /// 给页面加全局背景（流动颜色/自定义图片/默认渐变，与安卓同步）。
     func glassPageBackground() -> some View {
-        self.background(GlassBackground())
+        self.background(AppBackgroundView())
     }
 }
