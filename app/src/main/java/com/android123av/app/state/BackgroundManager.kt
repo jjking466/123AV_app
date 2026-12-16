@@ -27,13 +27,25 @@ data class BackgroundConfig(
     /** 搜索页弹层玻璃不透明度 0.2-1.0（越大越不透明）。 */
     val searchOpacity: Float = 0.82f,
     /** 搜索页自定义背景图片路径；null 时跟随全局背景氛围。 */
-    val searchImagePath: String? = null
+    val searchImagePath: String? = null,
+    /** 自定义背景图主色（ARGB Long），选图时提取并持久化；无图为 null。 */
+    val imageDominantColor: Long? = null
 ) {
     /** 当前生效的流动颜色（自定义或预设）。 */
     fun flowColors(): List<Long> =
         if (presetId == BackgroundManager.CUSTOM_PRESET_ID) customColors
         else BackgroundManager.PRESETS.firstOrNull { it.id == presetId }?.colors
             ?: BackgroundManager.PRESETS.first().colors
+
+    /**
+     * 当前背景主色（ARGB Long）：按压高亮等强调色随背景走。
+     * 自定义图片取图片主色；流动颜色取当前配色首色；默认渐变取品牌粉。
+     */
+    fun accentColor(): Long = when (mode) {
+        BackgroundMode.IMAGE -> imageDominantColor ?: flowColors().first()
+        BackgroundMode.FLOW -> flowColors().first()
+        BackgroundMode.SOLID -> 0xFFE85A83
+    }
 }
 
 /**
@@ -87,7 +99,8 @@ object BackgroundManager {
             imagePath = imagePath,
             blurDp = p.getFloat("blur_dp", 16f).coerceIn(0f, 30f),
             searchOpacity = p.getFloat("search_opacity", 0.82f).coerceIn(0.2f, 1f),
-            searchImagePath = searchImagePath
+            searchImagePath = searchImagePath,
+            imageDominantColor = p.getLong("image_dominant_color", 0L).takeIf { it != 0L }
         )
     }
 
@@ -101,6 +114,7 @@ object BackgroundManager {
             putFloat("blur_dp", c.blurDp)
             putFloat("search_opacity", c.searchOpacity)
             putString("search_image_path", c.searchImagePath)
+            putLong("image_dominant_color", c.imageDominantColor ?: 0L)
             apply()
         }
     }
@@ -146,7 +160,8 @@ object BackgroundManager {
         val dest = saveImageFromUri(uri, "custom_bg.jpg") ?: return false
         _config.value = _config.value.copy(
             mode = BackgroundMode.IMAGE,
-            imagePath = dest.absolutePath
+            imagePath = dest.absolutePath,
+            imageDominantColor = extractDominantColor(dest)
         )
         persist()
         return true
@@ -198,10 +213,54 @@ object BackgroundManager {
         }
     }
 
+    /**
+     * 提取图片主色：缩到 48x48 后按饱和度加权平均，避开大面积灰白/纯黑底，
+     * 得到能代表壁纸氛围的颜色；亮度钳制到中段，保证高亮可见。
+     */
+    private fun extractDominantColor(file: File): Long? {
+        return try {
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            val small = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
+            var rSum = 0.0; var gSum = 0.0; var bSum = 0.0; var wSum = 0.0
+            for (y in 0 until 48) for (x in 0 until 48) {
+                val px = small.getPixel(x, y)
+                val r = android.graphics.Color.red(px)
+                val g = android.graphics.Color.green(px)
+                val b = android.graphics.Color.blue(px)
+                val max = maxOf(r, g, b); val min = minOf(r, g, b)
+                val sat = if (max == 0) 0f else (max - min).toFloat() / max
+                val lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                // 饱和且亮度适中的像素权重高；近白/近黑/灰像素权重低
+                val w = (0.15 + sat * sat * 2.0) * (1.0 - kotlin.math.abs(lum - 0.5) * 1.2)
+                if (w <= 0) continue
+                rSum += r * w; gSum += g * w; bSum += b * w; wSum += w
+            }
+            if (small !== bitmap) small.recycle()
+            bitmap.recycle()
+            if (wSum == 0.0) return null
+            var r = (rSum / wSum).toInt(); var g = (gSum / wSum).toInt(); var b = (bSum / wSum).toInt()
+            // 亮度钳制：太亮压暗、太暗提亮，保证按压高亮有存在感
+            val lum = 0.299 * r + 0.587 * g + 0.114 * b
+            val factor = when {
+                lum > 190 -> 190.0 / lum
+                lum < 70 && lum > 0 -> 70.0 / lum
+                else -> 1.0
+            }
+            r = (r * factor).toInt().coerceIn(0, 255)
+            g = (g * factor).toInt().coerceIn(0, 255)
+            b = (b * factor).toInt().coerceIn(0, 255)
+            (0xFFL shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** 移除自定义图片，回退流动颜色。 */
     fun clearImage() {
         _config.value.imagePath?.let { runCatching { File(it).delete() } }
-        _config.value = _config.value.copy(mode = BackgroundMode.FLOW, imagePath = null)
+        _config.value = _config.value.copy(
+            mode = BackgroundMode.FLOW, imagePath = null, imageDominantColor = null
+        )
         persist()
     }
 }

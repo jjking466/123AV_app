@@ -132,7 +132,7 @@ fun HomeScreen(
     var hasNextPage by remember { mutableStateOf(true) }
     var hasPrevPage by remember { mutableStateOf(false) }
     var totalPages by remember { mutableIntStateOf(1) }
-    var selectedCategory by remember { mutableStateOf("新发布") }
+    var selectedCategory by remember { mutableStateOf("全部") }
     // 默认双列网格；rememberSaveable 保证切站/重组后不回退单列
     var viewMode by androidx.compose.runtime.saveable.rememberSaveable {
         mutableStateOf(ViewMode.GRID)
@@ -176,6 +176,7 @@ fun HomeScreen(
 
     fun getCategoryUrl(category: String): String {
         return when (category) {
+            "全部" -> SiteManager.buildZhUrl("all")
             "新发布" -> SiteManager.buildZhUrl("new")
             "最近更新" -> SiteManager.buildZhUrl("recent")
             "正在观看" -> SiteManager.buildZhUrl("hot")

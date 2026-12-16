@@ -35,6 +35,7 @@ import com.android123av.app.ui.GlassChip
 import com.android123av.app.ui.GlassColors
 import com.android123av.app.ui.glassCard
 import com.android123av.app.ui.glassCircle
+import com.android123av.app.ui.glassPressClickable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -103,9 +104,11 @@ private fun CategoryGroups(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        expanded = if (expanded == group.title) null else group.title
-                    },
+                    modifier = Modifier.fillMaxWidth()
+                        .glassPressClickable(RoundedCornerShape(14.dp)) {
+                            expanded = if (expanded == group.title) null else group.title
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -141,7 +144,7 @@ private fun CategoryGroups(
 @Composable
 fun ExternalOtherScreen(config: ExtSiteConfig, onOpenCategory: (String) -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -155,7 +158,7 @@ fun ExternalOtherScreen(config: ExtSiteConfig, onOpenCategory: (String) -> Unit)
             groups = listOf(
                 CategoryGroup(
                     "全部分类",
-                    config.categories.map { it.name to it.path }
+                    extDisplayCategories(config).map { it.name to it.path }
                 )
             ),
             onOpen = { _, path -> onOpenCategory(path) }
@@ -195,6 +198,7 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var actresses by remember { mutableStateOf<List<ActressRank>>(emptyList()) }
     var rankStatus by remember { mutableStateOf("正在加载女优排行…") }
+    var rankRetry by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -214,35 +218,77 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
             },
             modifier = Modifier.size(1.dp).alpha(0.01f).align(Alignment.TopStart)
         )
-        LaunchedEffect(webView) {
+        LaunchedEffect(webView, rankRetry) {
             val wv = webView ?: return@LaunchedEffect
-            wv.loadUrl("https://missav.ws/cn/actresses")
-            val deadline = System.currentTimeMillis() + 40_000
-            while (System.currentTimeMillis() < deadline && actresses.isEmpty()) {
-                delay(900)
+            actresses = emptyList()
+            rankStatus = "正在加载女优排行…"
+            suspend fun eval(js: String): JSONObject? {
                 val raw = suspendCancellableCoroutine<String?> { cont ->
-                    wv.evaluateJavascript(ACTRESS_JS) { v ->
-                        if (cont.isActive) cont.resume(v)
-                    }
+                    wv.evaluateJavascript(js) { v -> if (cont.isActive) cont.resume(v) }
                 }
-                val json = try {
+                return try {
                     val inner = JSONObject("{\"v\":$raw}").optString("v")
                     if (inner.isBlank()) null else JSONObject(inner)
-                } catch (e: Exception) { null } ?: continue
-                val items = json.optJSONArray("items") ?: continue
-                if (items.length() >= 4) {
-                    actresses = (0 until items.length()).mapNotNull { i ->
-                        val o = items.optJSONObject(i) ?: return@mapNotNull null
-                        ActressRank(o.optString("name"), o.optString("slug"), o.optString("avatar"))
+                } catch (e: Exception) { null }
+            }
+            // 先从站内导航找「女优排行」真实链接，找不到再试常见路径
+            val candidates = mutableListOf<String>()
+            wv.loadUrl("https://missav.ws/cn")
+            val navDeadline = System.currentTimeMillis() + 20_000
+            while (System.currentTimeMillis() < navDeadline && candidates.isEmpty()) {
+                delay(900)
+                wv.evaluateJavascript(
+                    "(function(){window.scrollTo(0,document.body.scrollHeight);return 'ok';})()",
+                    null
+                )
+                val nav = eval(
+                    "(function(){var out=[];var as=document.querySelectorAll('a[href]');" +
+                    "for(var i=0;i<as.length;i++){var t=(as[i].innerText||'').trim();" +
+                    "var h=as[i].href||'';" +
+                    "if(/女优排行|女優排行|actresses.*rank|ranking/.test(t+h)) out.push(h);}" +
+                    "return JSON.stringify({items:out.map(function(x){return {name:x,slug:'',avatar:''};}),title:document.title||''});})()"
+                )
+                val arr = nav?.optJSONArray("items")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val href = arr.optJSONObject(i)?.optString("name").orEmpty()
+                        if (href.startsWith("http")) candidates.add(href)
                     }
-                    rankStatus = ""
                 }
             }
-            if (actresses.isEmpty()) rankStatus = "女优排行加载失败（站点验证未通过），可稍后重试"
+            candidates.addAll(
+                listOf(
+                    "https://missav.ws/cn/actresses/ranking",
+                    "https://missav.ws/cn/ranking/actresses",
+                    "https://missav.ws/cn/actresses"
+                )
+            )
+            for (url in candidates.distinct()) {
+                if (actresses.isNotEmpty()) break
+                wv.loadUrl(url)
+                val deadline = System.currentTimeMillis() + 25_000
+                while (System.currentTimeMillis() < deadline && actresses.isEmpty()) {
+                    delay(900)
+                    wv.evaluateJavascript(
+                        "(function(){window.scrollTo(0,document.body.scrollHeight);return 'ok';})()",
+                        null
+                    )
+                    val json = eval(ACTRESS_JS) ?: continue
+                    val items = json.optJSONArray("items") ?: continue
+                    if (items.length() >= 4) {
+                        actresses = (0 until items.length()).mapNotNull { i ->
+                            val o = items.optJSONObject(i) ?: return@mapNotNull null
+                            ActressRank(o.optString("name"), o.optString("slug"), o.optString("avatar"))
+                        }.filter { it.name.isNotBlank() && it.slug.isNotBlank() }
+                        if (actresses.isNotEmpty()) rankStatus = ""
+                    }
+                }
+            }
+            if (actresses.isEmpty()) rankStatus = "女优排行加载失败（站点验证未通过或路径变化），可重试"
         }
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -266,6 +312,9 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (rankStatus.contains("失败")) {
+                    GlassChip(text = "重试加载排行", selected = true, onClick = { rankRetry++ })
+                }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -295,7 +344,10 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                             ) {
                                 Box(contentAlignment = Alignment.TopEnd) {
                                     AsyncImage(
-                                        model = actress.avatar,
+                                        model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                                            .data(actress.avatar)
+                                            .setHeader("Referer", "https://missav.ws/")
+                                            .crossfade(true).build(),
                                         contentDescription = actress.name,
                                         modifier = Modifier.size(72.dp).clip(CircleShape),
                                         contentScale = ContentScale.Crop

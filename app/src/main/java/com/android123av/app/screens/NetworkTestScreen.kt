@@ -3,6 +3,8 @@ package com.android123av.app.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -82,7 +84,7 @@ fun NetworkTestScreen(
     var isTesting by remember { mutableStateOf(false) }
     var currentIPInfo by remember { mutableStateOf(IPInfo(ip = "-", countryCode = "-", country = "-", organization = "", isp = "-")) }
     var isRefreshingIP by remember { mutableStateOf(false) }
-    var selectedSite by remember { mutableStateOf<VideoSite?>(null) }
+    var selectedSite by remember { mutableStateOf<VideoSite?>(SiteManager.getCurrentSite()) }
     var expanded by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     var endpoints by remember { mutableStateOf<List<NetworkEndpoint>>(emptyList()) }
@@ -126,6 +128,7 @@ fun NetworkTestScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
             SiteSelectionCard(
@@ -204,14 +207,13 @@ fun NetworkTestScreen(
             
             TestSummary(results = results)
             
-            LazyColumn(
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 80.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(endpoints) { endpoint ->
+                endpoints.forEach { endpoint ->
                     val result = results.find { it.endpoint == endpoint }
                     TestResultCard(
                         endpoint = endpoint,
@@ -700,7 +702,7 @@ private fun SiteGridCard(
         modifier = modifier
             .height(104.dp)
             .clip(RoundedCornerShape(20.dp))
-            .then(if (selected) Modifier.border(1.5.dp, GlassColors.Accent, RoundedCornerShape(20.dp))
+            .then(if (selected) Modifier.border(2.5.dp, GlassColors.Accent, RoundedCornerShape(20.dp))
                   else Modifier.glassCard(20.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
@@ -709,7 +711,7 @@ private fun SiteGridCard(
             GlassBackground(modifier = Modifier.fillMaxSize()) {}
             Box(
                 modifier = Modifier.fillMaxSize()
-                    .background(GlassColors.Accent.copy(alpha = 0.22f))
+                    .background(GlassColors.Accent.copy(alpha = 0.42f))
             )
             Box(
                 modifier = Modifier.fillMaxSize().background(

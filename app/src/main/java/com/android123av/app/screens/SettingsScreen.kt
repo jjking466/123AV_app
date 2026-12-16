@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import com.android123av.app.state.DownloadPathManager
 import com.android123av.app.state.ThemeStateManager
 import com.android123av.app.state.PipSettingsManager
+import com.android123av.app.state.DisplaySettingsManager
+import androidx.compose.material.icons.filled.Fullscreen
 import com.android123av.app.constants.AppConstants
 import kotlinx.coroutines.flow.collectLatest
 import java.io.File
@@ -157,6 +159,47 @@ fun SettingsScreen(
                 onToggle = { ThemeStateManager.setDynamicColor(it) },
                 onCustomColorClick = { showColorPickerDialog = true }
             )
+
+            // 全屏模式：隐藏状态栏（沉浸式），持久化，立即生效
+            val fullscreenEnabled by DisplaySettingsManager.fullscreen.collectAsState()
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "全屏模式",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "开启后隐藏状态栏沉浸式显示，从屏幕顶部下滑可临时唤出",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    Switch(
+                        checked = fullscreenEnabled,
+                        onCheckedChange = { enabled ->
+                            DisplaySettingsManager.setFullscreen(context, enabled)
+                        }
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -1069,6 +1112,7 @@ fun ColorPickerDialog(
     onDismiss: () -> Unit
 ) {
     val colorOptions = listOf(
+        0xFFE85A83 to "粉樱色",
         0xFF6750A4 to "紫色",
         0xFF625B71 to "紫灰色",
         0xFF7D5260 to "粉红色",

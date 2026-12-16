@@ -739,10 +739,14 @@ private fun MissAvGridCard(video: Video, onClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 10f)
+                    .height(112.dp)
             ) {
                 AsyncImage(
-                    model = video.thumbnailUrl,
+                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                        .data(video.thumbnailUrl)
+                        .setHeader("Referer", "https://missav.ws/")
+                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
+                        .crossfade(true).build(),
                     contentDescription = video.title,
                     modifier = Modifier
                         .fillMaxSize()

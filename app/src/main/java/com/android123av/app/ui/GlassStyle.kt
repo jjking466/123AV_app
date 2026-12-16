@@ -11,6 +11,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -58,9 +66,64 @@ import kotlin.math.sin
  * 背景（流动颜色/自定义图片）能透过玻璃隐约可见。
  * 注意：不要再把 glass 修饰器套在 Material Card 外面，否则双层边框。
  */
+/**
+ * 全局强调色：由主题驱动（自定义主题色/系统动态色），默认品牌粉。
+ * 用 Compose 状态承载，主题色变化时所有玻璃按钮/选中态/底栏同步刷新。
+ */
 object GlassColors {
-    val Accent = Color(0xFFE85A83)
-    val AccentDeep = Color(0xFFD6336C)
+    var Accent by mutableStateOf(Color(0xFFE85A83))
+        private set
+    var AccentDeep by mutableStateOf(Color(0xFFD6336C))
+        private set
+
+    fun update(accent: Color) {
+        if (Accent == accent) return
+        Accent = accent
+        AccentDeep = Color(
+            red = accent.red * 0.82f,
+            green = accent.green * 0.82f,
+            blue = accent.blue * 0.82f,
+            alpha = 1f
+        )
+    }
+}
+
+/**
+ * 当前背景主色：自定义壁纸取图片主色，流动颜色取当前配色首色。
+ * 按压高亮等强调效果随壁纸/流动颜色变化。
+ */
+@Composable
+fun backgroundAccentColor(): Color {
+    val config by BackgroundManager.config.collectAsState()
+    return Color(config.accentColor())
+}
+
+/**
+ * 玻璃按压高亮点击：按下时叠一层当前背景主色的玻璃高亮（渐变淡入），
+ * 不用默认灰色 ripple，避免二级菜单出现黑/灰条。
+ */
+@Composable
+fun Modifier.glassPressClickable(
+    shape: Shape = RoundedCornerShape(16.dp),
+    enabled: Boolean = true,
+    onClick: () -> Unit
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val accent = backgroundAccentColor()
+    val overlay by animateColorAsState(
+        targetValue = if (pressed) accent.copy(alpha = 0.38f) else Color.Transparent,
+        animationSpec = tween(120),
+        label = "glassPress"
+    )
+    return this
+        .clip(shape)
+        .background(overlay, shape)
+        .clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled
+        ) { onClick() }
 }
 
 /**
@@ -294,7 +357,7 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     var m = modifier.glassCard(cornerRadius, tint)
-    if (onClick != null) m = m.clickable { onClick() }
+    if (onClick != null) m = m.glassPressClickable(RoundedCornerShape(cornerRadius)) { onClick() }
     Box(modifier = m, content = content)
 }
 
@@ -308,7 +371,7 @@ fun GlassChip(
     onClick: (() -> Unit)? = null
 ) {
     var m = modifier.glassCapsule(selected = selected)
-    if (onClick != null) m = m.clickable { onClick() }
+    if (onClick != null) m = m.glassPressClickable(RoundedCornerShape(50)) { onClick() }
     Row(
         modifier = m.padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -353,7 +416,7 @@ fun GlassButton(
         Box(
             modifier = modifier
                 .glassCapsule()
-                .clickable(enabled = enabled) { onClick() }
+                .glassPressClickable(RoundedCornerShape(50), enabled = enabled) { onClick() }
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {

@@ -16,7 +16,7 @@ object ThemeStateManager {
     private val _dynamicColor = MutableStateFlow(true)
     val dynamicColor: StateFlow<Boolean> = _dynamicColor.asStateFlow()
 
-    private val _customColorSeed = MutableStateFlow(0xFF6750A4)
+    private val _customColorSeed = MutableStateFlow(0xFFE85A83)
     val customColorSeed: StateFlow<Long> = _customColorSeed.asStateFlow()
 
     fun initialize(context: Context) {
@@ -40,7 +40,7 @@ object ThemeStateManager {
 
     private fun loadCustomColorSeed() {
         sharedPreferences?.let { prefs ->
-            _customColorSeed.value = prefs.getLong(AppConstants.KEY_CUSTOM_COLOR_SEED, 0xFF6750A4)
+            _customColorSeed.value = prefs.getLong(AppConstants.KEY_CUSTOM_COLOR_SEED, 0xFFE85A83)
         }
     }
 
@@ -62,8 +62,11 @@ object ThemeStateManager {
 
     fun setCustomColorSeed(seed: Long) {
         _customColorSeed.value = seed
+        // 选了自定义色就关掉系统动态色，确保立即生效并持久化
+        _dynamicColor.value = false
         sharedPreferences?.edit()?.apply {
             putLong(AppConstants.KEY_CUSTOM_COLOR_SEED, seed)
+            putBoolean(AppConstants.KEY_DYNAMIC_COLOR, false)
             apply()
         }
     }

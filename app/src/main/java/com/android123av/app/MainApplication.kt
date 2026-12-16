@@ -10,6 +10,8 @@ import com.android123av.app.network.SiteManager
 import com.android123av.app.cache.VideoSessionCache
 import com.android123av.app.state.UserStateManager
 import com.android123av.app.state.BackgroundManager
+import com.android123av.app.state.DisplaySettingsManager
+import com.android123av.app.state.ThemeStateManager
 import com.android123av.app.network.clearVideoUrlCache
 
 class MainApplication : Application() {
@@ -21,6 +23,8 @@ class MainApplication : Application() {
         // 离线账号 + 本地收藏（纯本地，不联网）
         UserStateManager.initialize(applicationContext)
         BackgroundManager.initialize(applicationContext)
+        DisplaySettingsManager.initialize(applicationContext)
+        ThemeStateManager.initialize(applicationContext)
 
         // 在主线程稍后执行：预热 WebView 并同步 cookies
         Handler(Looper.getMainLooper()).post {
@@ -63,7 +67,12 @@ class MainApplication : Application() {
             }
 
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
-            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityResumed(activity: android.app.Activity) {
+                // 全屏模式开关对所有界面生效；播放器自带沉浸逻辑，跳过避免冲突
+                if (activity !is VideoPlayerActivity) {
+                    DisplaySettingsManager.applyTo(activity)
+                }
+            }
             override fun onActivityPaused(activity: android.app.Activity) {}
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
             override fun onActivityDestroyed(activity: android.app.Activity) {}

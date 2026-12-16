@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -184,13 +185,10 @@ fun MyApplicationTheme(
         else -> LightColorScheme
     }
 
-    // 主色固定粉色 accent，避免动态取色把主题带偏（深棕等）
-    val scheme = colorScheme.copy(
-        primary = GlassColors.Accent,
-        onPrimary = Color.White,
-        primaryContainer = GlassColors.Accent.copy(alpha = 0.22f),
-        onPrimaryContainer = if (isDarkTheme) Color.White else GlassColors.AccentDeep
-    )
+    // 主色 = 自定义主题色（关动态时）或系统动态色（开动态时），不再写死粉色覆盖；
+    // 同步到 GlassColors，让玻璃按钮/选中态/底栏等硬编码 accent 处一起变色。
+    val scheme = colorScheme
+    SideEffect { GlassColors.update(scheme.primary) }
     MaterialTheme(
         colorScheme = scheme,
         typography = Typography

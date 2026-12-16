@@ -45,6 +45,7 @@ fun CategoryTabs(
 ) {
     val categories = remember {
         listOf(
+            CategoryInfo("全部", Icons.Default.Star),
             CategoryInfo("新发布", Icons.Default.Star),
             CategoryInfo("最近更新", Icons.Default.Refresh),
             CategoryInfo("正在观看", Icons.Default.PlayArrow),
