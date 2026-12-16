@@ -168,15 +168,24 @@ final class AppLog: ObservableObject {
     }
 
     private func installCrashHandler() {
-        let path = fileURL.path
-        NSSetUncaughtExceptionHandler { exception in
-            let text = "[CRASH] \(exception.name.rawValue) \(exception.reason ?? "")\n"
-                + exception.callStackSymbols.joined(separator: "\n") + "\n"
-            if let handle = FileHandle(forWritingAtPath: path) {
-                handle.seekToEndOfFile()
-                handle.write(Data(text.utf8))
-                handle.closeFile()
-            }
-        }
+        // NSSetUncaughtExceptionHandler 需要 C 函数指针，闭包不能捕获上下文，
+        // 故传全局函数，日志路径在函数内现算。
+        NSSetUncaughtExceptionHandler(appLogUncaughtExceptionHandler)
+    }
+}
+
+/// 未捕获异常处理（全局函数，不捕获任何上下文，可作 C 函数指针）。
+private func appLogUncaughtExceptionHandler(_ exception: NSException) {
+    let text = "[CRASH] \(exception.name.rawValue) \(exception.reason ?? "")\n"
+        + exception.callStackSymbols.joined(separator: "\n") + "\n"
+    guard let dir = FileManager.default.urls(for: .documentDirectory,
+                                             in: .userDomainMask).first else { return }
+    let path = dir.appendingPathComponent("app-log.txt").path
+    if let handle = FileHandle(forWritingAtPath: path) {
+        handle.seekToEndOfFile()
+        handle.write(Data(text.utf8))
+        handle.closeFile()
+    } else {
+        try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
     }
 }
