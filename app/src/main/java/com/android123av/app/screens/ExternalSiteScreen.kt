@@ -1286,6 +1286,42 @@ private fun parseHelloAvList(url: String, config: ExtSiteConfig): Pair<List<Vide
     return videos to maxOf(1, (total + 29) / 30)
 }
 
+
+/** 详情标题清理：去站名后缀与「在线观看」前缀（无限臀山等）。 */
+private fun cleanExtTitle(title: String): String = title.trim()
+    .removePrefix("在线观看").removePrefix("在线播放")
+    .replace(Regex("""[_\-—|]\s*(无限臀山|JavDB|MissAV)\s*$"""), "")
+    .trim().ifBlank { title.trim() }
+
+/**
+ * 无限臀山官网正片源（实测 2026-12-17）：/index.php/vod/player/id/{id}/sid/1/nid/1.html
+ * 内嵌 player_aaaa JSON，url 为完整正片 m3u8（from=slm3u8），
+ * pre_vod_url 是 artplayer sample 14 秒预-roll，绝不能选。
+ */
+private fun parseWuxiantsPlayer(html: String, video: Video): ExtDetail? {
+    val jsonText = Regex("""player_aaaa\s*=\s*(\{.*?\})\s*</script>""", RegexOption.DOT_MATCHES_ALL)
+        .find(html)?.groupValues?.get(1) ?: return null
+    val o = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val stream = o.optString("url").replace("\\/", "/")
+        .takeIf { it.startsWith("http") && !isPreviewOrAdStream(it) } ?: return null
+    val vodData = o.optJSONObject("vod_data")
+    val name = vodData?.optString("vod_name").orEmpty()
+    return ExtDetail(
+        title = cleanExtTitle(name.ifBlank { video.title }),
+        cover = o.optString("poster").replace("\\/", "/")
+            .takeIf { it.startsWith("http") } ?: video.thumbnailUrl,
+        stream = stream,
+        details = VideoDetails(
+            code = "", releaseDate = "", duration = "",
+            performer = vodData?.optString("vod_actor").orEmpty(),
+            maker = "", genres = listOfNotNull(
+                vodData?.optString("vod_class")?.takeIf { it.isNotBlank() }
+            )
+        ),
+        infoText = ""
+    )
+}
+
 private fun parseGenericList(html: String, config: ExtSiteConfig): Pair<List<Video>, Int> {
     val doc = Jsoup.parse(html, config.baseUrl)
     val regex = Regex(config.linkRegex, RegexOption.IGNORE_CASE)
@@ -1645,6 +1681,7 @@ private fun isPreviewOrAdStream(url: String): Boolean {
     return u.contains("preview") || u.contains("9smv") || u.contains("thumb") ||
         u.contains(".t.mp4") || u.contains("320x240") || u.contains("/assets/") ||
         u.contains("bigbuckbunny") || u.contains("gifb.") || u.contains("imgstream") ||
+        u.contains("artplayer.org") || u.contains("/sample/") || u.contains("pre_vod") ||
         Regex("""/(?:ch|hh)\d+\.mp4""").containsMatchIn(u)
 }
 
@@ -1857,14 +1894,14 @@ private fun fetchJavMostSources(html: String, detailUrl: String): List<StreamSou
             m.groupValues[7].trim())
     }.distinctBy { it.group to it.part }.toList()
     // 优先 parent（SERVER）按钮；没有 parent 时用 child 分集按钮
-    val chosen = btns.filter { it.kind == "parent" }.ifEmpty { btns }
+    val chosen = btns.sortedBy { if (it.kind == "parent") 0 else 1 }
     val out = mutableListOf<StreamSource>()
     // 限时客户端：官网接口偶发慢，8 秒超时避免点按长时间无响应
     val client = getOkHttpClient().newBuilder()
         .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
         .build()
-    for ((i, b) in chosen.take(3).withIndex()) {
+    for ((i, b) in chosen.take(6).withIndex()) {
         try {
             val body = okhttp3.FormBody.Builder()
                 .add("group", b.group).add("part", b.part)
@@ -2017,7 +2054,7 @@ private val JAVDB_LIST_JS = """
     title=title.replace(/\s+/g,' ').trim();
     if(title.length<3) continue;
     seen[m[1]]=1;
-    out.push({code:m[1],title:title,playable:playable,thumb:img?(img.getAttribute('data-src')||img.src||''):'',href:a.href});
+    out.push({code:m[1],title:title,playable:playable,thumb:img?([img.getAttribute('data-original'),img.getAttribute('data-src'),img.getAttribute('data-lazy-src'),(img.getAttribute('srcset')||'').split(',')[0].trim().split(' ')[0],img.src].filter(function(u){return u&&u.indexOf('data:')!==0&&!/placeholder|blank|loading|no_image/i.test(u);})[0]||''):'',href:a.href});
     if(out.length>=60) break;
   }
   var maxPage=1;
@@ -2046,8 +2083,10 @@ private val JAVDB_DETAIL_JS = """
     else if(/\/actors\//.test(href)&&actresses.indexOf(text)<0) actresses.push(text);
   }
   var html=document.documentElement.innerHTML.replace(/\\\//g,'/');
-  var adRe=/(stripchat|tsyndicate|exoclick|trafficjunky|juicyads|adnxs|doubleclick|vast|preroll)/i;
-  var streams=[],re=/https?:\/\/[^"'\\ ]+\.(m3u8|mp4)[^"'\\ ]*/g,mm;
+  var adRe=/(stripchat|tsyndicate|exoclick|trafficjunky|juicyads|adnxs|doubleclick|vast|preroll|artplayer\.org|\/sample\/|pre_vod)/i;
+  var streams=[];
+  try{ if(window.player_aaaa&&player_aaaa.url) streams.push(player_aaaa.url); }catch(e){}
+  var re=/https?:\/\/[^"'\\ ]+\.(m3u8|mp4)[^"'\\ ]*/g,mm;
   while((mm=re.exec(html))!==null){ if(!adRe.test(mm[0])&&streams.indexOf(mm[0])<0) streams.push(mm[0]); if(streams.length>=5) break; }
   var vids=document.querySelectorAll('video');
   for(var k=0;k<vids.length;k++){ var s=vids[k].currentSrc||vids[k].src||(vids[k].querySelector('source')||{}).src; if(s&&!adRe.test(s)&&streams.indexOf(s)<0) streams.push(s); }
@@ -2146,7 +2185,7 @@ private val JAVDB_DETAIL_JS = """
   return JSON.stringify({
     title:(h1?h1.innerText.trim():'')||meta('og:title')||document.title||'',
     cover:meta('og:image'),info:info,genres:genres.slice(0,12),
-    actresses:actresses.slice(0,8),streams:streams,magnets:magnets,sources:sources,images:images,related:related,
+    actresses:actresses.slice(0,8),streams:streams.sort(function(x,y){return (y.indexOf('.m3u8')>=0?1:0)-(x.indexOf('.m3u8')>=0?1:0);}),magnets:magnets,sources:sources,images:images,related:related,
     comments:comments,
     releaseDate:dateM?dateM[0]:''
   });
@@ -2541,7 +2580,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     lastCount = count
                     val accept = when {
                         // CF 站每页约 20 条：满页稳定即接受，不等凑 24
-                        config.kind == ExtSiteKind.JAVDB && count >= 20 && elapsed >= 700 -> true
+                        config.kind == ExtSiteKind.JAVDB && count >= 20 && elapsed >= 500 -> true
+                        config.kind == ExtSiteKind.JAVDB && count >= 12 && stablePolls >= 1 && elapsed >= 900 -> true
                         // JavDock 每页约 12 条：满页即接受，不等稳定轮次（卡验证提速）
                         config.siteId == "javdock_com" && count >= 12 && elapsed >= 800 -> true
                         config.siteId == "javdock_com" && count >= 8 &&
@@ -2606,7 +2646,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     if (config.kind == ExtSiteKind.HELLOAV) {
                         return@withContext parseHelloAvList(url, config)
                     }
-                    val html = fetchHtml(url) ?: return@withContext null
+                    var html = fetchHtml(url, referer = config.baseUrl + "/")
+                    if (html == null) {
+                        kotlinx.coroutines.delay(600)
+                        html = fetchHtml(url, referer = config.baseUrl + "/")
+                    }
+                    if (html == null) return@withContext null
                     ExtCategoryCache.put(config.siteId, extractNavCategories(html, config))
                     when (config.kind) {
                         ExtSiteKind.APLOVESOON -> parseAplovesoonList(html, config.siteId)
@@ -2678,17 +2723,34 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 // 真实加载 embed 页提取正片流（性能条目/DOM），再失败才换源/跨源
                 if (found == null && webView != null && source.embedUrl.startsWith("http")) {
                     val wv = webView!!
-                    wv.loadUrl(source.embedUrl)
-                    val deadline = System.currentTimeMillis() + 12_000
+                    // dooplayer 等 embed 顶层直连返回 204（实测：须 Sec-Fetch-Dest=iframe），
+                    // 用详情页为 base 的 iframe 包裹加载，播放器 JS 才会请求正片 m3u8
+                    val wrapper = "<html><body style='margin:0'>" +
+                        "<iframe src=\"" + source.embedUrl + "\" " +
+                        "style='width:100%;height:100%;border:0' " +
+                        "allow='autoplay;fullscreen'></iframe></body></html>"
+                    wv.loadDataWithBaseURL(detailUrl, wrapper, "text/html", "utf-8", null)
+                    val deadline = System.currentTimeMillis() + 15_000
                     while (System.currentTimeMillis() < deadline && found == null) {
                         delay(800)
+                        // 点 iframe 内播放按钮触发正片请求（同源策略下跨域 iframe
+                        // 只能靠性能条目/DOM 扫描，JAVDB_DETAIL_JS 已含）
+                        wv.evaluateJavascript(
+                            "(function(){var f=document.querySelector('iframe');" +
+                                "try{var d=f.contentDocument;" +
+                                "var b=d.querySelector('video,.plyr__control--overlaid');" +
+                                "if(b)b.click();}catch(e){}return 'ok';})()",
+                            null
+                        )
                         val json = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
                         val streams = json?.optJSONArray("streams")
                         if (streams != null && streams.length() > 0) {
-                            val s = streams.optString(0)
-                            if (s.startsWith("http") && !isPreviewOrAdStream(s)) {
-                                found = s to source.embedUrl
-                            }
+                            val list = (0 until streams.length())
+                                .map { streams.optString(it) }
+                                .filter { it.startsWith("http") && !isPreviewOrAdStream(it) }
+                            val pick = list.firstOrNull { it.contains(".m3u8") }
+                                ?: list.firstOrNull()
+                            if (pick != null) found = pick to source.embedUrl
                         }
                     }
                 }
@@ -2751,9 +2813,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     return
                 }
                 val streams = json.optJSONArray("streams")
-                val stream = if (streams != null && streams.length() > 0) {
-                    streams.optString(0).takeIf { it.isNotBlank() }
-                } else null
+                val streamList = if (streams != null) {
+                    (0 until streams.length()).map { streams.optString(it) }
+                        .filter { it.startsWith("http") && !isPreviewOrAdStream(it) }
+                } else emptyList()
+                val stream = streamList.firstOrNull { it.contains(".m3u8") }
+                    ?: streamList.firstOrNull()
                 val genres = json.optJSONArray("genres")?.let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
                 } ?: emptyList()
@@ -2761,7 +2826,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
                 } ?: emptyList()
                 val detail = ExtDetail(
-                    title = json.optString("title").ifBlank { video.title },
+                    title = cleanExtTitle(json.optString("title").ifBlank { video.title }),
                     cover = json.optString("cover").takeIf { it.isNotBlank() } ?: video.thumbnailUrl,
                     stream = stream,
                     details = VideoDetails(
@@ -2907,7 +2972,26 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         else -> if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
                     }
                 }
-                ExtSiteKind.GENERIC_DIRECT -> if (config.detailWebView) {
+                ExtSiteKind.GENERIC_DIRECT -> if (config.siteId == "wuxiants_com" &&
+                    (rawId.startsWith("vod/play/") || rawId.startsWith("vod/detail/"))
+                ) {
+                    // 官网正片源：vod/player 页 player_aaaa.url 为完整 m3u8
+                    // （vod/play 直连跳 trysee 非法请求，WebView 提取误选
+                    // pre_vod_url 的 artplayer 14 秒 sample 预-roll）
+                    val playerUrl = config.baseUrl + "/index.php/" +
+                        rawId.replace("vod/play/", "vod/player/")
+                            .replace(Regex("vod/detail/id/(\\d+)"), "vod/player/id/$1/sid/1/nid/1") + ".html"
+                    val detail = withContext(Dispatchers.IO) {
+                        fetchHtml(playerUrl, referer = config.baseUrl + "/")
+                            ?.let { parseWuxiantsPlayer(it, video) }
+                    }
+                    resolving = false
+                    if (!detail?.stream.isNullOrBlank()) {
+                        openPlayer(video, detail!!, playerUrl)
+                    } else {
+                        openWebDetail(video, rawId)
+                    }
+                } else if (config.detailWebView) {
                     openWebDetail(video, rawId)
                 } else {
                     val detailUrl = extDetailUrl(config, rawId)
@@ -3797,10 +3881,15 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
                     Icons.Default.PlayArrow, contentDescription = null,
                     tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(34.dp)
                 )
+                // 封面防盗链重试：带站 Referer 失败后换无 Referer 再试一次
+                // （JavDB 部分封面破图）
+                var coverRetry by remember(video.thumbnailUrl) { mutableIntStateOf(0) }
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(video.thumbnailUrl)
-                        .setHeader("Referer", referer)
+                        .apply {
+                            if (coverRetry == 0) setHeader("Referer", referer)
+                        }
                         .setHeader("User-Agent", EXT_UA)
                         .crossfade(true)
                         .build(),
@@ -3809,7 +3898,8 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
                         .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
                     contentScale = ContentScale.Crop,
                     placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
-                    error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant)
+                    error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
+                    onError = { if (coverRetry == 0) coverRetry = 1 }
                 )
                 if (video.playable) {
                     Box(
@@ -3924,7 +4014,7 @@ private fun ExternalWebScreen(title: String, url: String, onBack: () -> Unit) {
     ) { paddingValues ->
         AndroidView(
             factory = { ctx ->
-                WebView(ctx).apply {
+                WebView(ctx.lightModeContext()).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
@@ -3935,6 +4025,12 @@ private fun ExternalWebScreen(title: String, url: String, onBack: () -> Unit) {
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()
                     webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(
+                            view: WebView?, pageUrl: String?,
+                            favicon: android.graphics.Bitmap?
+                        ) {
+                            view?.evaluateJavascript(FORCE_LIGHT_JS, null)
+                        }
                         override fun onPageFinished(view: WebView?, pageUrl: String?) {
                             view?.evaluateJavascript(FORCE_LIGHT_JS, null)
                         }

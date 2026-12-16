@@ -1412,7 +1412,7 @@ private fun JavDbAccountSection() {
                 }
                 AndroidView(
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        WebView(ctx.lightModeContext()).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             // 深色模式 forceDark 把登录页压成黑屏：强制亮色
@@ -1420,6 +1420,12 @@ private fun JavDbAccountSection() {
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(
+                                    view: WebView?, pageUrl: String?,
+                                    favicon: android.graphics.Bitmap?
+                                ) {
+                                    view?.evaluateJavascript(FORCE_LIGHT_JS, null)
+                                }
                                 override fun onPageFinished(
                                     view: WebView?, pageUrl: String?
                                 ) {
