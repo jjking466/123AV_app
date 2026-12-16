@@ -1,6 +1,6 @@
 import Foundation
 
-/// 外部站点配置：与安卓 v1.1.4 ExternalSiteScreen.kt 的 ExtSiteConfig 一一对应。
+/// 外部站点配置：与安卓 ExternalSiteScreen.kt 的 ExtSiteConfig 一一对应。
 enum ExtSiteKind { case main123, missav, javdb, aplovesoon, hohoj, genericDirect, genericWeb, helloav }
 
 struct ExtCategory: Identifiable, Hashable {
@@ -29,7 +29,7 @@ struct ExtSiteConfig: Identifiable {
 }
 
 enum SiteCatalog {
-    /// 34 站：123AV + MissAV + 32 外部站（MelonsTube 已删除，与安卓 v1.1.4 一致）。
+    /// 35 站：123AV + MissAV + 33 外部站（含无限臀山，与安卓 v1.1.8 一致）。
     static let all: [ExtSiteConfig] = [main123, missav] + external
 
     static let main123 = ExtSiteConfig(
@@ -148,6 +148,11 @@ enum SiteCatalog {
         ExtSiteConfig(kind: .genericWeb, siteId: "javrate_com", titleMain: "Jav", titleAccent: "Rate", baseUrl: "https://javrate.com",
             categories: [ExtCategory(name: "全部", path: "/")],
             useWebViewExtract: true, linkRegex: "javrate\\.com/([a-z0-9\\-]{4,})/", detailPath: "/{id}/", searchPath: "/?s={q}", pageStyle: "query_page", mirrors: ["https://www.javrate.com"]),
+        // 无限臀山（与安卓 v1.1.8 同步，35 站）：苹果CMS document.write 混淆，
+        // 直连解码解析（ExtAPI.decodeDocumentWrite），详情走 WebView 提取官网源/写真。
+        ExtSiteConfig(kind: .genericDirect, siteId: "wuxiants_com", titleMain: "无限", titleAccent: "臀山", baseUrl: "https://wxts.wuxiants564.com",
+            categories: [ExtCategory(name: "全部", path: "/index.php/vod/type/id/1.html"), ExtCategory(name: "国产·国产精品", path: "/index.php/vod/type/id/3.html"), ExtCategory(name: "国产·主播大秀", path: "/index.php/vod/type/id/5.html"), ExtCategory(name: "国产·热门头条", path: "/index.php/vod/type/id/7.html"), ExtCategory(name: "国产·抖音视频", path: "/index.php/vod/type/id/8.html"), ExtCategory(name: "国产·探花系列", path: "/index.php/vod/type/id/12.html"), ExtCategory(name: "国产·Cosplay", path: "/index.php/vod/type/id/14.html"), ExtCategory(name: "日本·亚洲无码", path: "/index.php/vod/type/id/20.html"), ExtCategory(name: "日本·中文字幕", path: "/index.php/vod/type/id/21.html"), ExtCategory(name: "日本·亚洲有码", path: "/index.php/vod/type/id/23.html"), ExtCategory(name: "日本·东京热", path: "/index.php/vod/type/id/29.html"), ExtCategory(name: "日本·一本道", path: "/index.php/vod/type/id/30.html"), ExtCategory(name: "日本·女优明星", path: "/index.php/vod/type/id/18.html"), ExtCategory(name: "传媒·国产传媒", path: "/index.php/vod/type/id/32.html"), ExtCategory(name: "传媒·麻豆传媒", path: "/index.php/vod/type/id/33.html"), ExtCategory(name: "传媒·杏吧传媒", path: "/index.php/vod/type/id/34.html"), ExtCategory(name: "传媒·天美传媒", path: "/index.php/vod/type/id/36.html"), ExtCategory(name: "传媒·性视界", path: "/index.php/vod/type/id/38.html"), ExtCategory(name: "传媒·果冻传媒", path: "/index.php/vod/type/id/40.html"), ExtCategory(name: "传媒·星空无限", path: "/index.php/vod/type/id/41.html"), ExtCategory(name: "传媒·蜜桃传媒", path: "/index.php/vod/type/id/44.html"), ExtCategory(name: "传媒·皇家华人", path: "/index.php/vod/type/id/46.html"), ExtCategory(name: "传媒·JVID", path: "/index.php/vod/type/id/47.html"), ExtCategory(name: "传媒·SWAG", path: "/index.php/vod/type/id/48.html"), ExtCategory(name: "传媒·91传媒", path: "/index.php/vod/type/id/50.html"), ExtCategory(name: "传媒·糖心传媒", path: "/index.php/vod/type/id/52.html"), ExtCategory(name: "特色·熟女人妻", path: "/index.php/vod/type/id/22.html"), ExtCategory(name: "特色·巨乳美乳", path: "/index.php/vod/type/id/25.html"), ExtCategory(name: "特色·制服丝袜", path: "/index.php/vod/type/id/26.html"), ExtCategory(name: "特色·卡通动漫", path: "/index.php/vod/type/id/28.html"), ExtCategory(name: "特色·VR视角", path: "/index.php/vod/type/id/60.html"), ExtCategory(name: "特色·野外激情", path: "/index.php/vod/type/id/62.html"), ExtCategory(name: "海外·欧美精品", path: "/index.php/vod/type/id/65.html"), ExtCategory(name: "海外·韩国主播", path: "/index.php/vod/type/id/66.html"), ExtCategory(name: "海外·极品媚黑", path: "/index.php/vod/type/id/67.html"), ExtCategory(name: "写真·唯美写真", path: "/index.php/art/type/id/75.html"), ExtCategory(name: "写真·露出激情", path: "/index.php/art/type/id/77.html"), ExtCategory(name: "写真·丝袜美腿", path: "/index.php/art/type/id/79.html"), ExtCategory(name: "写真·欧美风情", path: "/index.php/art/type/id/81.html")],
+            useWebViewExtract: false, linkRegex: "/index\\.php/((?:vod/play/id/\\d+/sid/\\d+/nid/\\d+)|(?:vod/detail/id/\\d+)|(?:art/detail/id/\\d+))", detailPath: "/index.php/{id}.html", searchPath: "/index.php/vod/search/wd/{q}.html", pageStyle: "kanav_page", detailWebView: true),
     ]
 
     static func config(for siteId: String) -> ExtSiteConfig {

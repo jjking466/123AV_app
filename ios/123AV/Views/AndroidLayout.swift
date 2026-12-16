@@ -106,16 +106,9 @@ struct FloatingNavBar: View {
         return Button {
             onSelect(tab)
         } label: {
-            VStack(spacing: 0) {
-                Image(systemName: tab.icon)
-                    .font(.system(size: 27 - 4 * progress))
-                Text(tab.label)
-                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
-                    .lineLimit(1)
-                    .frame(height: 15 * (1 - progress))
-                    .opacity(max(0, 1 - progress * 1.6))
-                    .clipped()
-            }
+            // 底栏只显示图标不显示文字（用户要求，展开/收缩一致）
+            Image(systemName: tab.icon)
+                .font(.system(size: 27 - 4 * progress))
             .foregroundColor(isSelected ? .white : .secondary)
             .padding(.horizontal, 17 - 2 * progress)
             .padding(.vertical, 5 + 3 * progress)

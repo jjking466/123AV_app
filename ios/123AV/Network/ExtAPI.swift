@@ -74,12 +74,35 @@ enum ExtAPI {
         return nil
     }
 
-    /// 可用性探测：5 秒超时，任意 HTTP 响应（含 403 验证页）算连通，返回耗时毫秒。
+    /// 可用性探测：任意 HTTP 响应（含 403 验证页）算连通，返回耗时毫秒。
+    /// 旧实现 35 站并发下载整页正文，蜂窝网络下互相挤占带宽全部超时误报
+    /// 「连接失败」；改 Range 只取首字节 + 10 秒超时 + 失败重试一次 +
+    /// www/裸域互换再试。
     static func probe(_ urlString: String) async -> Int? {
+        var candidates = [urlString]
+        if let host = URL(string: urlString)?.host {
+            if host.hasPrefix("www.") {
+                candidates.append(urlString.replacingOccurrences(
+                    of: "://\(host)", with: "://\(String(host.dropFirst(4)))"))
+            } else if host.filter({ $0 == "." }).count == 1 {
+                candidates.append(urlString.replacingOccurrences(
+                    of: "://\(host)", with: "://www.\(host)"))
+            }
+        }
+        for candidate in candidates {
+            for _ in 0..<2 {
+                if let ms = await probeOnce(candidate) { return ms }
+            }
+        }
+        return nil
+    }
+
+    private static func probeOnce(_ urlString: String) async -> Int? {
         guard let url = URL(string: urlString) else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 5)
+        var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         let start = Date()
         guard let (_, response) = try? await session.data(for: request),
               response is HTTPURLResponse else { return nil }
@@ -95,7 +118,12 @@ enum ExtAPI {
     }
 
     private static func fetchRawOnce(_ urlString: String, referer: String? = nil) async -> String? {
+        // 分类路径含中文（如肉视频 /t/國產AV）时 URL(string:) 直接返回 nil，
+        // 必须先百分号编码非 ASCII，否则整站列表判失败。
+        var allowed = CharacterSet.urlFragmentAllowed
+        allowed.insert(charactersIn: "%[]")
         let encoded = urlString.replacingOccurrences(of: " ", with: "%20")
+            .addingPercentEncoding(withAllowedCharacters: allowed) ?? urlString
         guard let url = URL(string: encoded) else { return nil }
         var request = URLRequest(url: url)
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
@@ -111,7 +139,23 @@ enum ExtAPI {
               let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode),
               let html = decodeHTML(data)
         else { return nil }
-        return html
+        return decodeDocumentWrite(html)
+    }
+
+    /// 解 document.write(decodeURIComponent(atob("..."))) 整页混淆
+    /// （无限臀山实测），否则直连解析不到任何条目只能卡 WebView 提取。
+    static func decodeDocumentWrite(_ html: String) -> String {
+        guard html.contains("document.write"), html.contains("atob") else { return html }
+        var decoded = html
+        for match in regexMatches(#"atob\(\s*[\"']([A-Za-z0-9+/=\s]+)[\"']\s*\)"#, in: html) {
+            let b64 = group(match, 1, in: html)
+                .replacingOccurrences(of: "\n", with: "")
+                .replacingOccurrences(of: " ", with: "")
+            guard let data = Data(base64Encoded: b64),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            decoded += text.removingPercentEncoding ?? text
+        }
+        return decoded
     }
 
     /// 主站失败自动切换镜像域名重试（www/裸域/cn 互换），与安卓一致。
@@ -331,7 +375,7 @@ extension ExtAPI {
         var videos: [VideoItem] = []
         var seen = Set<String>()
         var seenTitles = Set<String>()
-        let anchorPattern = "<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>"
+        let anchorPattern = "<a[^>]+href=[\"\']?([^\"\'\\s>]+)[\"\']?[^>]*>(.*?)</a>"
         for match in regexMatches(anchorPattern, in: html) {
             let href = HTMLParser.decodeEntities(group(match, 1, in: html))
             let absolute = href.hasPrefix("http") ? href

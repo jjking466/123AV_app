@@ -207,18 +207,25 @@ struct ProfileView: View {
         guard !isTesting else { return }
         isTesting = true
         defer { isTesting = false }
-        // 并发探测：5 秒超时，任意 HTTP 响应（含 CF 403）算连通，与安卓检测一致
-        await withTaskGroup(of: (String, Int).self) { group in
-            for site in SiteCatalog.all {
-                group.addTask {
-                    let url = site.kind == .main123
-                        ? "https://123av.com/cn" : site.baseUrl + "/"
-                    return (site.siteId, await ExtAPI.probe(url) ?? -1)
+        // 分批探测（每批 6 站）：35 站全并发在蜂窝网络下互相挤占，
+        // 旧实现全部超时误报连接失败。任意 HTTP 响应（含 CF 403）算连通。
+        let sites = SiteCatalog.all
+        var index = 0
+        while index < sites.count {
+            let batch = Array(sites[index..<min(index + 6, sites.count)])
+            await withTaskGroup(of: (String, Int).self) { group in
+                for site in batch {
+                    group.addTask {
+                        let url = site.kind == .main123
+                            ? "https://123av.com/cn" : site.baseUrl + "/"
+                        return (site.siteId, await ExtAPI.probe(url) ?? -1)
+                    }
+                }
+                for await (siteId, ms) in group {
+                    latencyResults[siteId] = ms
                 }
             }
-            for await (siteId, ms) in group {
-                latencyResults[siteId] = ms
-            }
+            index += batch.count
         }
     }
 
@@ -228,7 +235,7 @@ struct ProfileView: View {
             HStack {
                 Text("版本")
                 Spacer()
-                Text("1.1.5")
+                Text("1.1.7")
                     .foregroundColor(.secondary)
             }
             HStack {
@@ -237,7 +244,7 @@ struct ProfileView: View {
                 Text("\(SiteCatalog.all.count) 个")
                     .foregroundColor(.secondary)
             }
-            Text("123AV iOS 版（SwiftUI + Liquid Glass），与安卓 v1.1.4 功能同步。本应用与各站点及其关联方无任何隶属、合作或授权关系；内容来自第三方站点，账号与收藏仅保存在本机。")
+            Text("123AV iOS 版（SwiftUI + Liquid Glass），与安卓功能同步（35 站）。本应用与各站点及其关联方无任何隶属、合作或授权关系；内容来自第三方站点，账号与收藏仅保存在本机。")
                 .font(.footnote)
                 .foregroundColor(.secondary)
         }
