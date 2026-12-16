@@ -76,13 +76,14 @@ enum NetSession {
         // 老站点 TLS 版本低，放宽最低版本避免握手失败（ATS 已允许任意加载）。
         config.tlsMinimumSupportedProtocolVersion = .TLSv10
         if let (host, port) = proxy {
+            // iOS 无 kCFNetworkProxiesHTTPS* 常量（macOS 专有），用等价字符串键。
             config.connectionProxyDictionary = [
-                kCFNetworkProxiesHTTPEnable: 1,
-                kCFNetworkProxiesHTTPProxy: host,
-                kCFNetworkProxiesHTTPPort: port,
-                kCFNetworkProxiesHTTPSEnable: 1,
-                kCFNetworkProxiesHTTPSProxy: host,
-                kCFNetworkProxiesHTTPSPort: port
+                "HTTPEnable": 1,
+                "HTTPProxy": host,
+                "HTTPPort": port,
+                "HTTPSEnable": 1,
+                "HTTPSProxy": host,
+                "HTTPSPort": port
             ]
         }
         return URLSession(configuration: config)
@@ -231,11 +232,11 @@ enum NetDiag {
     static func systemProxySummary() -> String {
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue()
                 as? [String: Any] else { return "无" }
-        let httpOn = (settings[kCFNetworkProxiesHTTPEnable as String] as? Int) == 1
-        let httpsOn = (settings[kCFNetworkProxiesHTTPSEnable as String] as? Int) == 1
+        let httpOn = (settings["HTTPEnable"] as? Int) == 1
+        let httpsOn = (settings["HTTPSEnable"] as? Int) == 1
         if httpOn || httpsOn {
-            let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String ?? "?"
-            let port = settings[kCFNetworkProxiesHTTPPort as String] as? Int ?? 0
+            let host = settings["HTTPProxy"] as? String ?? "?"
+            let port = settings["HTTPPort"] as? Int ?? 0
             return "系统代理 \(host):\(port)"
         }
         return "无系统代理（VPN 全局模式不显示在此）"
