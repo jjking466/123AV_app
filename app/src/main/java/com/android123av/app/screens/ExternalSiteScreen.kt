@@ -807,15 +807,19 @@ val JAVRATE_CONFIG = ExtSiteConfig(
 
 /**
  * 无限臀山（wxts，苹果CMS，实测 2026-12-17）：页面为 document.write(atob(...))
- * 混淆，直连抓取不可解析，走隐藏 WebView 提取原生玻璃渲染。
+ * 混淆，但直连可达且混淆只是 atob+decodeURIComponent 包装（fetchHtml 内解码），
+ * 列表/分类/搜索/写真直连解析（原 WebView 提取要等 window load 才 document.write，
+ * 且通用 JS 全锚点爬祖先，卡验证数十秒）；播放页直连返回「非法请求」，
+ * 详情仍走隐藏 WebView 提取官网播放源/写真图集。
  * 分类按官网分区（国产/日本/传媒/特色/海外/写真）；偷拍、学生/少女、
  * AI 换脸、强奸类分类不做入口。视频源为官网播放页（vod/play）提取。
  */
 val WUXIANTS_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "wuxiants_com",
+    kind = ExtSiteKind.GENERIC_DIRECT, siteId = "wuxiants_com",
     titleMain = "无限", titleAccent = "臀山", baseUrl = "https://wxts.wuxiants564.com",
     categories = listOf(
-        ExtCategory("全部", "/"),
+        // 全部=全站视频列表（type/id/1，实测 636525 条/26522 页；首页无分页）
+        ExtCategory("全部", "/index.php/vod/type/id/1.html"),
         // 国产区
         ExtCategory("国产·国产精品", "/index.php/vod/type/id/3.html"),
         ExtCategory("国产·主播大秀", "/index.php/vod/type/id/5.html"),
@@ -861,11 +865,12 @@ val WUXIANTS_CONFIG = ExtSiteConfig(
         ExtCategory("写真·丝袜美腿", "/index.php/art/type/id/79.html"),
         ExtCategory("写真·欧美风情", "/index.php/art/type/id/81.html")
     ),
-    useWebViewExtract = true,
+    useWebViewExtract = false,
     linkRegex = """/index\.php/((?:vod/play/id/\d+/sid/\d+/nid/\d+)|(?:vod/detail/id/\d+)|(?:art/detail/id/\d+))""",
     detailPath = "/index.php/{id}.html",
     searchPath = "/index.php/vod/search/wd/{q}.html",
-    pageStyle = "kanav_page"
+    pageStyle = "kanav_page",
+    detailWebView = true
 )
 
 private const val EXT_UA =
@@ -955,16 +960,46 @@ private fun fetchHtmlRaw(url: String, referer: String? = null): String? = try {
     null
 }
 
+/**
+ * 解 document.write(decodeURIComponent(atob("..."))) 整页混淆（无限臀山）：
+ * Base64 解码后百分号解码即真实 HTML。无此包装时原样返回。
+ */
+private fun decodeDocumentWrite(html: String): String {
+    if (!html.contains("document.write") || !html.contains("atob(")) return html
+    val b64 = Regex("""atob\("([A-Za-z0-9+/=]+)"\)""").find(html)
+        ?.groupValues?.get(1) ?: return html
+    return try {
+        val pct = String(
+            android.util.Base64.decode(b64, android.util.Base64.DEFAULT),
+            Charsets.UTF_8
+        )
+        val bytes = java.io.ByteArrayOutputStream(pct.length)
+        var i = 0
+        while (i < pct.length) {
+            val c = pct[i]
+            if (c == '%' && i + 2 < pct.length) {
+                val hex = pct.substring(i + 1, i + 3).toIntOrNull(16)
+                if (hex != null) { bytes.write(hex); i += 3; continue }
+            }
+            bytes.write(c.code); i++
+        }
+        String(bytes.toByteArray(), Charsets.UTF_8)
+    } catch (e: Exception) {
+        html
+    }
+}
+
 /** 主站失败自动切换镜像域名重试（www/裸域/cn 互换）。 */
 private fun fetchHtml(url: String, referer: String? = null): String? {
-    fetchHtmlRaw(url, referer)?.let { return it }
+    fetchHtmlRaw(url, referer)?.let { return decodeDocumentWrite(it) }
     val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
     val altHosts = mutableListOf<String>()
     if (host.startsWith("www.")) altHosts.add(host.removePrefix("www."))
     else if (host.count { it == '.' } == 1) altHosts.add("www.$host")
     if (host.startsWith("cn.")) altHosts.add(host.removePrefix("cn."))
     for (alt in altHosts) {
-        fetchHtmlRaw(url.replaceFirst("://$host", "://$alt"), referer)?.let { return it }
+        fetchHtmlRaw(url.replaceFirst("://$host", "://$alt"), referer)
+            ?.let { return decodeDocumentWrite(it) }
     }
     return null
 }
@@ -2364,18 +2399,42 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var javdbDetail by remember(config.siteId) { mutableStateOf<Pair<Video, ExtDetail>?>(null) }
     var gallery by remember(config.siteId) { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var loadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
+    // JavDB 已登录账号名（官网登录后检测保存，主页显示确认登录）
+    var javdbAccount by remember(config.siteId) {
+        mutableStateOf(JavDbAccountStore.name(context))
+    }
+    LaunchedEffect(showWebFallback) {
+        if (!showWebFallback) javdbAccount = JavDbAccountStore.name(context)
+    }
 
     var preloadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
 
     fun preloadNextPage() {
-        // JavDB + WebView 站（JavDock 等卡验证慢）：后台预加载下一页入缓存，翻页秒开
-        if ((config.kind != ExtSiteKind.JAVDB && !config.useWebViewExtract) ||
-            searchKeyword != null
+        // JavDB + WebView 站（JavDock 等卡验证慢）+ 无限臀山直连：
+        // 后台预加载下一页入缓存，翻页秒开
+        if ((config.kind != ExtSiteKind.JAVDB && !config.useWebViewExtract &&
+                config.siteId != "wuxiants_com") || searchKeyword != null
         ) return
         if (page >= totalPages) return
         val nextUrl = extListUrl(config, category, searchKeyword, page + 1)
         if (ExtListCache.get(nextUrl) != null) return
         preloadJob?.cancel()
+        if (!config.useWebViewExtract && config.kind != ExtSiteKind.JAVDB) {
+            // 直连站（无限臀山）：后台抓下一页解析入缓存，不占 WebView
+            preloadJob = scope.launch {
+                try {
+                    val parsed = withContext(Dispatchers.IO) {
+                        fetchHtml(nextUrl)?.let { parseGenericList(it, config) }
+                    }
+                    if (parsed != null && parsed.first.isNotEmpty()) {
+                        ExtListCache.put(nextUrl, parsed.first, parsed.second)
+                    }
+                } catch (e: Exception) {
+                    // 预加载失败不影响当前页
+                }
+            }
+            return
+        }
         preloadJob = scope.launch {
             val wv = WebView(context)
             try {
@@ -2666,7 +2725,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 val deadline = startedAt + 30_000
                 var json: JSONObject? = null
                 while (System.currentTimeMillis() < deadline) {
-                    delay(900)
+                    // 无限臀山播放页 document.write 后即有源，轮询减半提速
+                    delay(if (config.siteId == "wuxiants_com") 450 else 900)
                     val j = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
                     if (j != null && j.optString("title").isNotBlank() &&
                         !j.optString("title").contains("moment", ignoreCase = true)
@@ -3086,6 +3146,19 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 }
 
                 if (config.loginUrl.isNotBlank()) {
+                    if (config.siteId == "javdb_com") {
+                        Text(
+                            text = if (javdbAccount.isNotBlank())
+                                "JavDB 已登录账号：$javdbAccount"
+                            else "JavDB 未登录（登录后此处显示账号名）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (javdbAccount.isNotBlank())
+                                Color(0xFF22C55E)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -3113,6 +3186,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                     }
                                 }
                                 cm.flush()
+                                if (config.siteId == "javdb_com") {
+                                    JavDbAccountStore.clear(context)
+                                    javdbAccount = ""
+                                }
                                 Toast.makeText(context, "已退出官网账号", Toast.LENGTH_SHORT).show()
                             }
                         )
@@ -3794,6 +3871,34 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun ExternalWebScreen(title: String, url: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    // JavDB 网页版：轮询检测登录态，登录成功保存账号名供主页/设置显示
+    LaunchedEffect(url) {
+        if (!url.contains("javdb.com")) return@LaunchedEffect
+        repeat(120) {
+            delay(1500)
+            val wv = webViewRef ?: return@repeat
+            wv.evaluateJavascript(FORCE_LIGHT_JS, null)
+            val raw = suspendCancellableCoroutine<String?> { cont ->
+                wv.evaluateJavascript(JAVDB_ACCOUNT_JS) { v ->
+                    if (cont.isActive) cont.resume(v)
+                }
+            }
+            val json = unwrapJsJsonExt(raw)
+            if (json?.optBoolean("logged") == true) {
+                val name = json.optString("name")
+                if (name.isNotBlank() &&
+                    JavDbAccountStore.name(context) != name
+                ) {
+                    JavDbAccountStore.save(context, name)
+                    Toast.makeText(
+                        context, "JavDB 已登录账号：$name", Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -3824,9 +3929,17 @@ private fun ExternalWebScreen(title: String, url: String, onBack: () -> Unit) {
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.userAgentString = EXT_UA
+                    // 深色模式 forceDark 把 JavDB 登录页压成黑屏：强制亮色
+                    forceLightRendering()
+                    CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                            view?.evaluateJavascript(FORCE_LIGHT_JS, null)
+                        }
+                    }
+                    webViewRef = this
                     loadUrl(url)
                 }
             },

@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -29,7 +28,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android123av.app.AppDestinations
@@ -62,10 +60,10 @@ fun AppNavigationBar(
     )
     val selectedIndex = destinations.indexOf(currentDestination).coerceAtLeast(0)
     // itemWidth 在 BoxWithConstraints 内按可用宽度计算，避免挤压搜索钮
-    val capsuleHeight = lerpDp(64f, 52f)
-    val iconSize = lerpDp(26f, 23f)
-    val searchSize = lerpDp(64f, 52f)
-    val labelAlpha = (1f - progress * 1.7f).coerceIn(0f, 1f)
+    // 底栏只显示图标不显示文字（用户要求）：胶囊收矮、图标放大居中
+    val capsuleHeight = lerpDp(56f, 52f)
+    val iconSize = lerpDp(28f, 23f)
+    val searchSize = lerpDp(56f, 52f)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -156,17 +154,6 @@ fun AppNavigationBar(
                                         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                                     modifier = Modifier.size(iconSize)
                                 )
-                                if (labelAlpha > 0.01f) {
-                                    Text(
-                                        destination.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = (if (selected) Color.White
-                                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
-                                            .copy(alpha = labelAlpha),
-                                        maxLines = 1
-                                    )
-                                }
                             }
                         }
                     }

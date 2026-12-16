@@ -1212,6 +1212,9 @@ private fun JavDbAccountSection() {
     var showLogin by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    // 已登录账号名（官网登录后检测保存，设置页显示确认登录）
+    var accountName by remember { mutableStateOf(JavDbAccountStore.name(context)) }
+    var loginWebViewRef by remember { mutableStateOf<WebView?>(null) }
     // 同步用 WebView 离屏按需创建，绝不以 AndroidView 嵌进可滚动 Column：
     // v1.1.7 隐藏 WebView 在滚动容器里被测成整屏白块，盖住设置内容（白屏）。
     val syncWebViewRef = remember { arrayOfNulls<WebView>(1) }
@@ -1292,6 +1295,38 @@ private fun JavDbAccountSection() {
         }
     }
 
+    // 登录弹窗打开时轮询检测：登录成功保存账号名、自动关弹窗并同步收藏
+    LaunchedEffect(showLogin) {
+        if (!showLogin) return@LaunchedEffect
+        repeat(120) {
+            delay(1500)
+            val wv = loginWebViewRef ?: return@repeat
+            wv.evaluateJavascript(FORCE_LIGHT_JS, null)
+            val raw = suspendCancellableCoroutine<String?> { cont ->
+                wv.evaluateJavascript(JAVDB_ACCOUNT_JS) { v ->
+                    if (cont.isActive) cont.resume(v)
+                }
+            }
+            val json = try {
+                val unquoted = JSONObject("{\"v\":$raw}").optString("v")
+                JSONObject(unquoted)
+            } catch (e: Exception) { null }
+            if (json?.optBoolean("logged") == true) {
+                val name = json.optString("name")
+                if (name.isNotBlank()) {
+                    JavDbAccountStore.save(context, name)
+                    accountName = name
+                }
+                CookieManager.getInstance().flush()
+                status = if (accountName.isNotBlank())
+                    "JavDB 已登录账号：$accountName" else "JavDB 已登录"
+                Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                showLogin = false
+                syncFavorites()
+                return@LaunchedEffect
+            }
+        }
+    }
     GlassCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
@@ -1307,7 +1342,9 @@ private fun JavDbAccountSection() {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = "JavDB 官方账号登录", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "在 JavDB 官网页面登录（不收集密码），登录后同步官方收藏",
+                        text = if (accountName.isNotBlank())
+                            "JavDB 已登录账号：$accountName"
+                        else "在 JavDB 官网页面登录（不收集密码），登录后同步官方收藏",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp)
@@ -1333,6 +1370,8 @@ private fun JavDbAccountSection() {
                         }
                     }
                     cm.flush()
+                    JavDbAccountStore.clear(context)
+                    accountName = ""
                     status = "已退出 JavDB 官方账号"
                 })
             }
@@ -1376,9 +1415,18 @@ private fun JavDbAccountSection() {
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            // 深色模式 forceDark 把登录页压成黑屏：强制亮色
+                            forceLightRendering()
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webViewClient = WebViewClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(
+                                    view: WebView?, pageUrl: String?
+                                ) {
+                                    view?.evaluateJavascript(FORCE_LIGHT_JS, null)
+                                }
+                            }
+                            loginWebViewRef = this
                             loadUrl("https://javdb.com/login")
                         }
                     },
