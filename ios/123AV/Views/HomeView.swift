@@ -1,35 +1,51 @@
 import SwiftUI
 
-/// 首页：当前站点列表。123AV 栏目（全部默认）/ MissAV 与外部站原生页。
-/// 顶部站点切换入口与搜索（带搜索历史）。
+/// 首页（安卓 HomeScreen/ExternalSiteScreen 布局）：顶部图标+双色站名+实时时钟，
+/// 右侧搜索/视图切换玻璃圆钮；站点切换入口在标题旁。
 struct HomeView: View {
     @EnvironmentObject private var siteStore: SiteStore
     @State private var showSiteSwitcher = false
+    @State private var showSearch = false
+    @State private var viewMode: VideoViewMode = .grid
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            AndroidHeader(
+                titleMain: siteStore.current.titleMain,
+                titleAccent: siteStore.current.titleAccent
+            ) {
+                HStack(spacing: 10) {
+                    GlassIconButton(systemImage: "square.grid.3x3.fill",
+                                    label: "切换站点") {
+                        showSiteSwitcher = true
+                    }
+                    GlassIconButton(systemImage: "magnifyingglass",
+                                    label: "搜索") {
+                        if siteStore.current.kind == .main123 {
+                            showSearch = true
+                        } else {
+                            NotificationCenter.default.post(
+                                name: .openSiteSearch, object: nil)
+                        }
+                    }
+                    if siteStore.current.kind == .main123 {
+                        GlassIconButton(
+                            systemImage: viewMode == .list
+                                ? "list.bullet" : "square.grid.2x2.fill",
+                            label: "切换视图") {
+                                viewMode = viewMode == .list ? .grid : .list
+                            }
+                    }
+                }
+            }
             if siteStore.current.kind == .main123 {
-                Main123HomeView()
+                Main123HomeView(viewMode: viewMode)
             } else {
                 ExtSiteView(config: siteStore.current)
                     .id(siteStore.selectedSiteId)
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    showSiteSwitcher = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.grid.3x3")
-                        Text(siteStore.current.displayName)
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
-                    }
-                }
-                .accessibilityLabel("切换站点")
-            }
-        }
+        .glassPageBackground()
         .sheet(isPresented: $showSiteSwitcher) {
             NavigationStack {
                 SiteSwitcherView()
@@ -40,67 +56,57 @@ struct HomeView: View {
                     }
             }
         }
+        .sheet(isPresented: $showSearch) {
+            NavigationStack {
+                SearchView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { showSearch = false }
+                        }
+                    }
+            }
+        }
     }
 }
 
-/// 123AV 主站首页：栏目 chips（全部为默认，与安卓 v1.1.1 起一致）。
+/// 123AV 主站首页：栏目 chips（全部为默认，图标与安卓 CategoryTabs 一致）。
 struct Main123HomeView: View {
-    private struct Channel: Identifiable {
+    var viewMode: VideoViewMode = .grid
+
+    private struct Channel {
         var title: String
         var path: String
-        var id: String { path }
+        var icon: String
     }
 
     private let channels: [Channel] = [
-        Channel(title: "全部", path: "all"),
-        Channel(title: "新发布", path: "new"),
-        Channel(title: "最近更新", path: "recent"),
-        Channel(title: "正在观看", path: "hot"),
-        Channel(title: "未审查", path: "uncensored")
+        Channel(title: "全部", path: "all", icon: "star.fill"),
+        Channel(title: "新发布", path: "new", icon: "star.fill"),
+        Channel(title: "最近更新", path: "recent", icon: "arrow.clockwise"),
+        Channel(title: "正在观看", path: "hot", icon: "play.fill"),
+        Channel(title: "未审查", path: "uncensored", icon: "exclamationmark.triangle.fill")
     ]
 
-    @State private var selectedPath = "all"
+    @State private var selectedTitle = "全部"
+
+    private var selectedPath: String {
+        channels.first { $0.title == selectedTitle }?.path ?? "all"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassGroup(spacing: 16) {
-                    HStack(spacing: 10) {
-                        ForEach(channels) { channel in
-                            Button(channel.title) {
-                                selectedPath = channel.path
-                            }
-                            .font(.subheadline)
-                            .fontWeight(selectedPath == channel.path ? .semibold : .regular)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 9)
-                            .foregroundColor(selectedPath == channel.path ? .white : .primary)
-                            .glassCapsule(
-                                tint: selectedPath == channel.path ? Color.accentColor : nil,
-                                interactive: true)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                }
-            }
-            VideoGridView(path: selectedPath)
+            CategoryChipsRow(
+                items: channels.map {
+                    CategoryChipsRow.Item(name: $0.title, icon: $0.icon)
+                },
+                selected: $selectedTitle)
+            VideoGridView(path: selectedPath, viewMode: viewMode)
                 .id(selectedPath)
-        }
-        .glassPageBackground()
-        .navigationTitle("123AV")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                NavigationLink(destination: SearchView()) {
-                    Image(systemName: "magnifyingglass")
-                }
-                .accessibilityLabel("搜索")
-            }
         }
     }
 }
 
-/// 搜索页：关键词 + 搜索历史（无上限，可删除/清空）。
+/// 搜索页（安卓 SearchDialog）：关键词 + 搜索历史（无上限，可删除/清空）。
 struct SearchView: View {
     @EnvironmentObject private var searchHistory: SearchHistoryStore
     @State private var query = ""
@@ -112,15 +118,9 @@ struct SearchView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if searchHistory.items.isEmpty {
-                            VStack(spacing: 12) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 40))
-                                    .foregroundColor(.secondary)
-                                Text("输入关键词开始搜索")
-                                    .foregroundColor(.secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 60)
+                            AndroidEmptyState(
+                                title: "输入关键词开始搜索",
+                                subtitle: "支持番号、标题、演员名")
                         } else {
                             HStack {
                                 Text("搜索历史")
@@ -157,7 +157,8 @@ struct SearchView: View {
                     .padding(16)
                 }
             } else {
-                VideoGridView(path: searchPath(for: submittedQuery))
+                VideoGridView(path: searchPath(for: submittedQuery),
+                              bottomPadding: 24)
                     .id(submittedQuery)
             }
         }

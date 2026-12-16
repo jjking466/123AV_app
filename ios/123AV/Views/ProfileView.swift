@@ -16,7 +16,9 @@ struct ProfileView: View {
     @State private var isTesting = false
 
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            AndroidHeader(titleMain: "我", titleAccent: "的") { EmptyView() }
+            ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 accountSection
                 appearanceSection
@@ -24,6 +26,8 @@ struct ProfileView: View {
                 aboutSection
             }
             .padding(16)
+            Spacer().frame(height: 96)
+            }
         }
         .glassPageBackground()
         .navigationTitle("我的")
@@ -41,8 +45,7 @@ struct ProfileView: View {
 
     private var accountSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("离线账号")
-                .font(.headline)
+            AndroidSectionHeader(title: "离线账号", subtitle: "离线账号，数据仅保存在本机")
             if let user = account.currentUser {
                 HStack {
                     Image(systemName: "person.crop.circle.fill")
@@ -97,8 +100,7 @@ struct ProfileView: View {
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("外观")
-                .font(.headline)
+            AndroidSectionHeader(title: "外观", subtitle: "自定义背景、玻璃模糊与全屏")
             Picker("背景", selection: $background.mode) {
                 ForEach(BackgroundMode.allCases, id: \.self) { mode in
                     Text(mode.label).tag(mode)
@@ -222,8 +224,7 @@ struct ProfileView: View {
 
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("关于")
-                .font(.headline)
+            AndroidSectionHeader(title: "关于")
             HStack {
                 Text("版本")
                 Spacer()

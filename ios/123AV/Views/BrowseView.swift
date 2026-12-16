@@ -17,7 +17,9 @@ struct BrowseView: View {
     ]
 
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            AndroidHeader(titleMain: "其", titleAccent: "他") { EmptyView() }
+            ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if siteStore.current.kind != .main123 {
                     glassSection(title: "\(siteStore.current.displayName) 分类") {
@@ -73,6 +75,8 @@ struct BrowseView: View {
                 }
             }
             .padding(16)
+            Spacer().frame(height: 96)
+            }
         }
         .glassPageBackground()
         .navigationTitle("其他")
@@ -124,7 +128,7 @@ struct BrowseView: View {
         if indexSuffixes.contains(where: { item.href.hasSuffix($0) }) {
             IndexListView(title: item.title, path: item.href)
         } else {
-            VideoGridView(path: item.href)
+            VideoGridView(path: item.href, bottomPadding: 24)
                 .navigationTitle(item.title)
                 .navigationBarTitleDisplayMode(.inline)
         }
@@ -174,7 +178,7 @@ struct IndexListView: View {
                     LazyVStack(spacing: 10) {
                         ForEach(items) { item in
                             NavigationLink {
-                                VideoGridView(path: item.href)
+                                VideoGridView(path: item.href, bottomPadding: 24)
                                     .navigationTitle(item.name)
                                     .navigationBarTitleDisplayMode(.inline)
                             } label: {

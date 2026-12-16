@@ -52,6 +52,9 @@ struct ExtSiteView: View {
         .glassPageBackground()
         .navigationTitle(config.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: .openSiteSearch)) { _ in
+            showSearch = true
+        }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 14) {
@@ -93,31 +96,17 @@ struct ExtSiteView: View {
     }
 
     private var categoryChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassGroup(spacing: 16) {
-                HStack(spacing: 10) {
-                    ForEach(displayCategories) { cat in
-                        Button(cat.name) {
-                            searchKeyword = nil
-                            category = cat
-                        }
-                        .font(.subheadline)
-                        .fontWeight(category.path == cat.path && searchKeyword == nil
-                                    ? .semibold : .regular)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .foregroundColor(category.path == cat.path && searchKeyword == nil
-                                         ? .white : .primary)
-                        .glassCapsule(
-                            tint: category.path == cat.path && searchKeyword == nil
-                                ? Color.accentColor : nil,
-                            interactive: true)
-                    }
+        CategoryChipsRow(
+            items: displayCategories.map { CategoryChipsRow.Item(name: $0.name) },
+            selected: Binding(
+                get: { searchKeyword == nil ? category.name : "" },
+                set: { _ in }),
+            onSelect: { name in
+                if let cat = displayCategories.first(where: { $0.name == name }) {
+                    searchKeyword = nil
+                    category = cat
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
-        }
+            })
     }
 
     /// 备用地址 chips：主站 + 已知镜像，手动切换（失败也会自动轮换）。
@@ -194,7 +183,7 @@ struct ExtSiteView: View {
         ScrollView {
             if isLoading && videos.isEmpty {
                 VStack(spacing: 12) {
-                    ProgressView()
+                    ProgressView().tint(GlassPalette.accent)
                     Text(config.useWebViewExtract
                          ? "正在通过站点验证并加载…" : "正在加载…")
                         .font(.footnote)
@@ -203,10 +192,10 @@ struct ExtSiteView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 80)
             } else if videos.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "play.rectangle")
-                        .font(.system(size: 44))
-                        .foregroundColor(.secondary)
+                VStack(spacing: 16) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 80))
+                        .foregroundColor(.secondary.opacity(0.5))
                     Text(errorMessage ?? "未获取到内容")
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -221,51 +210,62 @@ struct ExtSiteView: View {
                 .padding(.top, 80)
                 .padding(.horizontal, 24)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 16) {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 12),
+                              GridItem(.flexible(), spacing: 12)],
+                    spacing: 12
+                ) {
                     ForEach(videos) { item in
                         NavigationLink(destination: ExtDetailView(item: item, config: config)) {
                             VideoCardView(item: item)
                         }
                         .buttonStyle(.plain)
-                        .onAppear { loadMoreIfNeeded(item) }
                     }
                 }
-                .padding(12)
-                if isLoadingMore {
-                    ProgressView().padding(.vertical, 16)
-                } else if page >= totalPages {
-                    Text("已经到底了")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .padding(.vertical, 16)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                PaginationBar(
+                    page: page,
+                    totalPages: totalPages,
+                    isLoading: isLoading,
+                    onPrevious: { Task { await loadPage(page - 1) } },
+                    onNext: { Task { await loadPage(page + 1) } })
+                    .padding(.horizontal, 16)
+            }
+            Spacer().frame(height: 96)
+        }
+        .overlay(alignment: .top) {
+            if isLoading && !videos.isEmpty {
+                ProgressView()
+                    .tint(GlassPalette.accent)
+                    .padding(8)
+                    .glassCapsule()
+                    .padding(.top, 6)
             }
         }
         .refreshable { await load(reset: true) }
     }
 
-    private func loadMoreIfNeeded(_ item: VideoItem) {
-        guard page < totalPages, !isLoading, !isLoadingMore,
-              let index = videos.firstIndex(where: { $0.id == item.id }),
-              index >= videos.count - 4
-        else { return }
-        Task { await load(reset: false) }
+    private func loadPage(_ target: Int) async {
+        guard target >= 1, target <= totalPages, !isLoading else { return }
+        page = target
+        await load(reset: false, targetPage: target)
     }
 
-    private func load(reset: Bool) async {
+    private func load(reset: Bool, targetPage explicitPage: Int? = nil) async {
         if reset {
             guard !isLoading else { return }
             isLoading = true
             page = 1
         } else {
-            guard !isLoading, !isLoadingMore, page < totalPages else { return }
+            guard !isLoading, !isLoadingMore else { return }
             isLoadingMore = true
         }
         defer {
             isLoading = false
             isLoadingMore = false
         }
-        let targetPage = reset ? 1 : page + 1
+        let targetPage = explicitPage ?? (reset ? 1 : page)
         let url = ExtAPI.listUrl(
             config, category: category, keyword: searchKeyword, page: targetPage)
         let result = await fetchList(url: url)
@@ -279,12 +279,7 @@ struct ExtSiteView: View {
         page = targetPage
         totalPages = result.maxPage <= targetPage && result.videos.count >= 12
             ? targetPage + 1 : max(result.maxPage, targetPage)
-        if reset {
-            videos = result.videos
-        } else {
-            let known = Set(videos.map { $0.id })
-            videos.append(contentsOf: result.videos.filter { !known.contains($0.id) })
-        }
+        videos = result.videos
         errorMessage = videos.isEmpty ? "未获取到内容，可切换网页版浏览" : nil
     }
 

@@ -29,7 +29,7 @@ struct ExtDetailView: View {
                 playerArea
                 VStack(alignment: .leading, spacing: 12) {
                     Text(detail?.title ?? item.title)
-                        .font(.headline)
+                        .font(.system(size: 17, weight: .bold))
                     if let statusText = statusText {
                         Text(statusText)
                             .font(.footnote)
@@ -69,7 +69,7 @@ struct ExtDetailView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.bottom, 96)
             }
         }
         .glassPageBackground()

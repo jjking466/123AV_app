@@ -24,7 +24,7 @@ struct VideoDetailView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text(detail?.title ?? item.title)
-                        .font(.headline)
+                        .font(.system(size: 17, weight: .bold))
 
                     if episodes.count > 1 {
                         episodePicker
@@ -48,7 +48,7 @@ struct VideoDetailView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.bottom, 96)
             }
         }
         .glassPageBackground()

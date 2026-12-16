@@ -4,10 +4,13 @@ import SwiftUI
 struct FavoritesView: View {
     @EnvironmentObject private var favorites: FavoritesStore
 
-    private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
+    private let columns = [GridItem(.flexible(), spacing: 12),
+                           GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            AndroidHeader(titleMain: "收", titleAccent: "藏") { EmptyView() }
+            Group {
             if favorites.items.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "heart")
@@ -23,7 +26,7 @@ struct FavoritesView: View {
                 .padding(.horizontal, 24)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 16) {
+                    LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(favorites.items) { item in
                             NavigationLink(destination: destination(for: item)) {
                                 VideoCardView(item: item)
@@ -38,8 +41,11 @@ struct FavoritesView: View {
                             }
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    Spacer().frame(height: 96)
                 }
+            }
             }
         }
         .glassPageBackground()
