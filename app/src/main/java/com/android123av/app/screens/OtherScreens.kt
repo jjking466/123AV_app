@@ -7,6 +7,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -191,15 +192,47 @@ private val ACTRESS_JS = """
 })()
 """.trimIndent()
 
+private val MISSAV_ACTRESS_TABS: List<Pair<String, List<String>>> = listOf(
+    "推荐" to listOf(
+        "https://missav.ws/cn/actresses",
+        "https://missav.ws/cn/actresses/recommended"
+    ),
+    "有码" to listOf(
+        "https://missav.ws/cn/actresses/censored",
+        "https://missav.ws/cn/actresses?type=censored",
+        "https://missav.ws/cn/censored/actresses"
+    ),
+    "无码" to listOf(
+        "https://missav.ws/cn/actresses/uncensored",
+        "https://missav.ws/cn/actresses?type=uncensored",
+        "https://missav.ws/cn/uncensored/actresses"
+    ),
+    "新人" to listOf(
+        "https://missav.ws/cn/actresses/new",
+        "https://missav.ws/cn/new-actresses",
+        "https://missav.ws/cn/actresses?sort=new"
+    ),
+    "月排名" to listOf(
+        "https://missav.ws/cn/actresses/ranking?period=month",
+        "https://missav.ws/cn/actresses/monthly-ranking",
+        "https://missav.ws/cn/actresses/ranking"
+    )
+)
+
+/**
+ * MissAV 演员介绍（JavDB 同款）：推荐/有码/无码/新人/月排名 tabs，
+ * 头像网格+姓名，点按进演员作品页。数据经隐藏 WebView 提取 MissAV 演员页。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var selectedTab by remember { mutableStateOf(MISSAV_ACTRESS_TABS.first().first) }
     var actresses by remember { mutableStateOf<List<ActressRank>>(emptyList()) }
-    var rankStatus by remember { mutableStateOf("正在加载女优排行…") }
-    var rankRetry by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("正在加载演员介绍…") }
+    var retry by remember { mutableIntStateOf(0) }
+    val cache = remember { mutableMapOf<String, List<ActressRank>>() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
@@ -218,10 +251,15 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
             },
             modifier = Modifier.size(1.dp).alpha(0.01f).align(Alignment.TopStart)
         )
-        LaunchedEffect(webView, rankRetry) {
+        LaunchedEffect(webView, selectedTab, retry) {
             val wv = webView ?: return@LaunchedEffect
+            cache[selectedTab]?.let {
+                actresses = it
+                status = ""
+                return@LaunchedEffect
+            }
             actresses = emptyList()
-            rankStatus = "正在加载女优排行…"
+            status = "正在加载${selectedTab}演员…"
             suspend fun eval(js: String): JSONObject? {
                 val raw = suspendCancellableCoroutine<String?> { cont ->
                     wv.evaluateJavascript(js) { v -> if (cont.isActive) cont.resume(v) }
@@ -231,44 +269,13 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                     if (inner.isBlank()) null else JSONObject(inner)
                 } catch (e: Exception) { null }
             }
-            // 先从站内导航找「女优排行」真实链接，找不到再试常见路径
-            val candidates = mutableListOf<String>()
-            wv.loadUrl("https://missav.ws/cn")
-            val navDeadline = System.currentTimeMillis() + 20_000
-            while (System.currentTimeMillis() < navDeadline && candidates.isEmpty()) {
-                delay(900)
-                wv.evaluateJavascript(
-                    "(function(){window.scrollTo(0,document.body.scrollHeight);return 'ok';})()",
-                    null
-                )
-                val nav = eval(
-                    "(function(){var out=[];var as=document.querySelectorAll('a[href]');" +
-                    "for(var i=0;i<as.length;i++){var t=(as[i].innerText||'').trim();" +
-                    "var h=as[i].href||'';" +
-                    "if(/女优排行|女優排行|actresses.*rank|ranking/.test(t+h)) out.push(h);}" +
-                    "return JSON.stringify({items:out.map(function(x){return {name:x,slug:'',avatar:''};}),title:document.title||''});})()"
-                )
-                val arr = nav?.optJSONArray("items")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val href = arr.optJSONObject(i)?.optString("name").orEmpty()
-                        if (href.startsWith("http")) candidates.add(href)
-                    }
-                }
-            }
-            candidates.addAll(
-                listOf(
-                    "https://missav.ws/cn/actresses/ranking",
-                    "https://missav.ws/cn/ranking/actresses",
-                    "https://missav.ws/cn/actresses"
-                )
-            )
-            for (url in candidates.distinct()) {
+            val candidates = MISSAV_ACTRESS_TABS.first { it.first == selectedTab }.second
+            for (url in candidates) {
                 if (actresses.isNotEmpty()) break
                 wv.loadUrl(url)
-                val deadline = System.currentTimeMillis() + 25_000
+                val deadline = System.currentTimeMillis() + 20_000
                 while (System.currentTimeMillis() < deadline && actresses.isEmpty()) {
-                    delay(900)
+                    delay(700)
                     wv.evaluateJavascript(
                         "(function(){window.scrollTo(0,document.body.scrollHeight);return 'ok';})()",
                         null
@@ -276,15 +283,21 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                     val json = eval(ACTRESS_JS) ?: continue
                     val items = json.optJSONArray("items") ?: continue
                     if (items.length() >= 4) {
-                        actresses = (0 until items.length()).mapNotNull { i ->
+                        val list = (0 until items.length()).mapNotNull { i ->
                             val o = items.optJSONObject(i) ?: return@mapNotNull null
                             ActressRank(o.optString("name"), o.optString("slug"), o.optString("avatar"))
                         }.filter { it.name.isNotBlank() && it.slug.isNotBlank() }
-                        if (actresses.isNotEmpty()) rankStatus = ""
+                        if (list.isNotEmpty()) {
+                            actresses = list
+                            cache[selectedTab] = list
+                            status = ""
+                        }
                     }
                 }
             }
-            if (actresses.isEmpty()) rankStatus = "女优排行加载失败（站点验证未通过或路径变化），可重试"
+            if (actresses.isEmpty()) {
+                status = "${selectedTab}演员加载失败（站点验证未通过或路径变化），可重试"
+            }
         }
 
         Column(
@@ -301,42 +314,51 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
             CategoryGroups(groups = MISSAV_GROUPS, onOpen = onOpenCategory)
 
             Text(
-                text = "女优排行",
+                text = "演员介绍",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MISSAV_ACTRESS_TABS.forEach { (name, _) ->
+                    GlassChip(
+                        text = name,
+                        selected = selectedTab == name,
+                        onClick = { selectedTab = name }
+                    )
+                }
+            }
             if (actresses.isEmpty()) {
                 Text(
-                    text = rankStatus,
+                    text = status,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (rankStatus.contains("失败")) {
-                    GlassChip(text = "重试加载排行", selected = true, onClick = { rankRetry++ })
+                if (status.contains("失败")) {
+                    GlassChip(text = "重试加载", selected = true, onClick = {
+                        cache.remove(selectedTab)
+                        retry++
+                    })
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(3),
                     modifier = Modifier.height(560.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
                     itemsIndexed(actresses, key = { _, a -> a.slug }) { index, actress ->
-                        val rank = index + 1
-                        val badgeColor = when (rank) {
-                            1 -> Color(0xFFF2B705)
-                            2 -> Color(0xFFB8C0CC)
-                            3 -> Color(0xFFCD7F32)
-                            else -> GlassColors.Accent
-                        }
                         Box(
                             modifier = Modifier.fillMaxWidth().glassCard(20.dp)
                                 .clickable {
                                     onOpenCategory(actress.name, "/cn/actresses/${actress.slug}")
                                 }
-                                .padding(14.dp)
+                                .padding(12.dp)
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -349,20 +371,22 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                                             .setHeader("Referer", "https://missav.ws/")
                                             .crossfade(true).build(),
                                         contentDescription = actress.name,
-                                        modifier = Modifier.size(72.dp).clip(CircleShape),
+                                        modifier = Modifier.size(64.dp).clip(CircleShape),
                                         contentScale = ContentScale.Crop
                                     )
-                                    Box(
-                                        modifier = Modifier.size(26.dp).clip(CircleShape)
-                                            .background(badgeColor),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = rank.toString(),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
+                                    if (selectedTab == "月排名") {
+                                        Box(
+                                            modifier = Modifier.size(24.dp).clip(CircleShape)
+                                                .background(GlassColors.Accent),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = (index + 1).toString(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))

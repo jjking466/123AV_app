@@ -805,6 +805,69 @@ val JAVRATE_CONFIG = ExtSiteConfig(
 )
 
 
+/**
+ * 无限臀山（wxts，苹果CMS，实测 2026-12-17）：页面为 document.write(atob(...))
+ * 混淆，直连抓取不可解析，走隐藏 WebView 提取原生玻璃渲染。
+ * 分类按官网分区（国产/日本/传媒/特色/海外/写真）；偷拍、学生/少女、
+ * AI 换脸、强奸类分类不做入口。视频源为官网播放页（vod/play）提取。
+ */
+val WUXIANTS_CONFIG = ExtSiteConfig(
+    kind = ExtSiteKind.GENERIC_WEB, siteId = "wuxiants_com",
+    titleMain = "无限", titleAccent = "臀山", baseUrl = "https://wxts.wuxiants564.com",
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        // 国产区
+        ExtCategory("国产·国产精品", "/index.php/vod/type/id/3.html"),
+        ExtCategory("国产·主播大秀", "/index.php/vod/type/id/5.html"),
+        ExtCategory("国产·热门头条", "/index.php/vod/type/id/7.html"),
+        ExtCategory("国产·抖音视频", "/index.php/vod/type/id/8.html"),
+        ExtCategory("国产·探花系列", "/index.php/vod/type/id/12.html"),
+        ExtCategory("国产·Cosplay", "/index.php/vod/type/id/14.html"),
+        // 日本区
+        ExtCategory("日本·亚洲无码", "/index.php/vod/type/id/20.html"),
+        ExtCategory("日本·中文字幕", "/index.php/vod/type/id/21.html"),
+        ExtCategory("日本·亚洲有码", "/index.php/vod/type/id/23.html"),
+        ExtCategory("日本·东京热", "/index.php/vod/type/id/29.html"),
+        ExtCategory("日本·一本道", "/index.php/vod/type/id/30.html"),
+        ExtCategory("日本·女优明星", "/index.php/vod/type/id/18.html"),
+        // 传媒区
+        ExtCategory("传媒·国产传媒", "/index.php/vod/type/id/32.html"),
+        ExtCategory("传媒·麻豆传媒", "/index.php/vod/type/id/33.html"),
+        ExtCategory("传媒·杏吧传媒", "/index.php/vod/type/id/34.html"),
+        ExtCategory("传媒·天美传媒", "/index.php/vod/type/id/36.html"),
+        ExtCategory("传媒·性视界", "/index.php/vod/type/id/38.html"),
+        ExtCategory("传媒·果冻传媒", "/index.php/vod/type/id/40.html"),
+        ExtCategory("传媒·星空无限", "/index.php/vod/type/id/41.html"),
+        ExtCategory("传媒·蜜桃传媒", "/index.php/vod/type/id/44.html"),
+        ExtCategory("传媒·皇家华人", "/index.php/vod/type/id/46.html"),
+        ExtCategory("传媒·JVID", "/index.php/vod/type/id/47.html"),
+        ExtCategory("传媒·SWAG", "/index.php/vod/type/id/48.html"),
+        ExtCategory("传媒·91传媒", "/index.php/vod/type/id/50.html"),
+        ExtCategory("传媒·糖心传媒", "/index.php/vod/type/id/52.html"),
+        // 特色区
+        ExtCategory("特色·熟女人妻", "/index.php/vod/type/id/22.html"),
+        ExtCategory("特色·巨乳美乳", "/index.php/vod/type/id/25.html"),
+        ExtCategory("特色·制服丝袜", "/index.php/vod/type/id/26.html"),
+        ExtCategory("特色·卡通动漫", "/index.php/vod/type/id/28.html"),
+        ExtCategory("特色·VR视角", "/index.php/vod/type/id/60.html"),
+        ExtCategory("特色·野外激情", "/index.php/vod/type/id/62.html"),
+        // 海外区
+        ExtCategory("海外·欧美精品", "/index.php/vod/type/id/65.html"),
+        ExtCategory("海外·韩国主播", "/index.php/vod/type/id/66.html"),
+        ExtCategory("海外·极品媚黑", "/index.php/vod/type/id/67.html"),
+        // 写真区（art 图片分类，偷拍类排除）
+        ExtCategory("写真·唯美写真", "/index.php/art/type/id/75.html"),
+        ExtCategory("写真·露出激情", "/index.php/art/type/id/77.html"),
+        ExtCategory("写真·丝袜美腿", "/index.php/art/type/id/79.html"),
+        ExtCategory("写真·欧美风情", "/index.php/art/type/id/81.html")
+    ),
+    useWebViewExtract = true,
+    linkRegex = """/index\.php/((?:vod/play/id/\d+/sid/\d+/nid/\d+)|(?:vod/detail/id/\d+)|(?:art/detail/id/\d+))""",
+    detailPath = "/index.php/{id}.html",
+    searchPath = "/index.php/vod/search/wd/{q}.html",
+    pageStyle = "kanav_page"
+)
+
 private const val EXT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -1003,6 +1066,10 @@ private data class MagnetItem(val name: String, val uri: String, val meta: Strin
 
 private data class StreamSource(val name: String, val embedUrl: String)
 
+private data class ExtComment(
+    val user: String, val time: String, val content: String, val rating: String
+)
+
 private data class ExtDetail(
     val title: String,
     val cover: String?,
@@ -1012,7 +1079,8 @@ private data class ExtDetail(
     val magnets: List<MagnetItem> = emptyList(),
     val sources: List<StreamSource> = emptyList(),
     val images: List<String> = emptyList(),
-    val related: List<Video> = emptyList()
+    val related: List<Video> = emptyList(),
+    val comments: List<ExtComment> = emptyList()
 )
 
 private fun parseAplovesoonDetail(html: String, fallback: Video): ExtDetail {
@@ -1097,7 +1165,10 @@ private val SKIP_SLUGS = setOf(
     "about", "dmca", "privacy", "terms", "feed", "author",
     "24-hours", "3-day", "7-day", "censored", "uncensored", "reducing-mosaic",
     "genre", "star", "actresses", "western", "doc", "driver-verify", "series",
-    "director", "studio", "label", "models", "model", "actress", "actors"
+    "director", "studio", "label", "models", "model", "actress", "actors",
+    // JavMost 分类卡（All Category/NEW RELEASE 等混入列表）
+    "allcategory", "allcode", "alldirector", "allmaker", "allactress",
+    "new-release", "newrelease", "all-category", "maker", "code"
 )
 
 
@@ -1108,7 +1179,9 @@ private val JUNK_TITLES = setOf(
     "影片主题", "影片主題", "真人视讯", "真人視訊", "item-collection-order",
     "免费和高级用户", "免費和高級用戶", "2257", "top-1", "sod", "2024",
     "一本道", "censored", "uncensored", "amateur", "premium", "login",
-    "sign up", "home", "首页", "首頁", "全部", "更多", "查看更多"
+    "sign up", "home", "首页", "首頁", "全部", "更多", "查看更多",
+    "all category", "new release", "all code", "all director", "all maker",
+    "all actress", "all categories", "new releases"
 )
 
 private fun isJunkTitle(title: String): Boolean {
@@ -1188,6 +1261,8 @@ private fun parseGenericList(html: String, config: ExtSiteConfig): Pair<List<Vid
         val href = a.absUrl("href").ifBlank { a.attr("href") }
         val rawId = regex.find(href)?.groupValues?.get(1) ?: return@forEach
         if (rawId.lowercase() in SKIP_SLUGS || rawId in seen) return@forEach
+        // JavMost 视频 slug 必含数字（番号），无数字的是分类/导航卡
+        if (config.siteId == "javmost_ws" && rawId.none { it.isDigit() }) return@forEach
         var node: org.jsoup.nodes.Element? = a
         var img: org.jsoup.nodes.Element? = a.selectFirst("img")
         var title = a.attr("title").trim().ifBlank { img?.attr("alt")?.trim().orEmpty() }
@@ -1561,6 +1636,10 @@ private fun findStreamIn(text: String): String? {
  * 返回 (stream, referer)。
  */
 private fun resolveEmbedStream(embedUrl: String, referer: String): Pair<String, String>? {
+    // 官网接口直接返回 m3u8/mp4（如 JavMost 部分源）：直接播，不抓播放列表
+    if ((embedUrl.contains(".m3u8") || embedUrl.contains(".mp4")) &&
+        !isPreviewOrAdStream(embedUrl)
+    ) return embedUrl to referer
     var url = embedUrl
     var html = fetchHtml(url, referer = referer) ?: return null
     // JavGuru searcho 网关页
@@ -1719,6 +1798,68 @@ private fun fetch91Stream(detailUrl: String): String? = try {
     null
 }
 
+/**
+ * JavMost 官网播放源（实测 2026-12-17）：详情页 SERVER/分集按钮
+ * onclick=select_part(part,group,this,parent|child,code,code2,code3)，
+ * POST {YREdIr}ri3123o235r/（group/part/code/code2/code3/value=YWRzMQo/sound=av，
+ * 需详情页会话 Cookie，OkHttp 持久 CookieJar 已带）返回
+ * {"status":"success","data":[embed 或 m3u8 地址]}。
+ */
+private fun fetchJavMostSources(html: String, detailUrl: String): List<StreamSource> {
+    val value = Regex("""YWRzMQo\s*=\s*'([^']+)'""").find(html)?.groupValues?.get(1)
+        ?: return emptyList()
+    val apiBase = Regex("""YREdIr\s*=\s*'([^']+)'""").find(html)?.groupValues?.get(1)
+        ?: "https://www.javmost.ws/"
+    val apiUrl = apiBase.trimEnd('/') + "/ri3123o235r/"
+    val btnRegex = Regex(
+        """select_part\('(\d+)','(\d+)',this,'(parent|child)','([^']+)','([^']+)','([^']+)'\)"[^>]*>([^<]*)<"""
+    )
+    data class Btn(val part: String, val group: String, val kind: String,
+                   val code: String, val code2: String, val code3: String, val label: String)
+    val btns = btnRegex.findAll(html).map { m ->
+        Btn(m.groupValues[1], m.groupValues[2], m.groupValues[3],
+            m.groupValues[4], m.groupValues[5], m.groupValues[6],
+            m.groupValues[7].trim())
+    }.distinctBy { it.group to it.part }.toList()
+    // 优先 parent（SERVER）按钮；没有 parent 时用 child 分集按钮
+    val chosen = btns.filter { it.kind == "parent" }.ifEmpty { btns }
+    val out = mutableListOf<StreamSource>()
+    // 限时客户端：官网接口偶发慢，8 秒超时避免点按长时间无响应
+    val client = getOkHttpClient().newBuilder()
+        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+    for ((i, b) in chosen.take(3).withIndex()) {
+        try {
+            val body = okhttp3.FormBody.Builder()
+                .add("group", b.group).add("part", b.part)
+                .add("code", b.code).add("code2", b.code2).add("code3", b.code3)
+                .add("value", value).add("sound", "av")
+                .build()
+            val req = Request.Builder().url(apiUrl)
+                .header("User-Agent", EXT_UA)
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .header("Referer", detailUrl)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .post(body).build()
+            val text = client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            val urls = Regex("""https?:\\?/\\?/[^"\\ ]+""").findAll(text)
+                .map { it.value.replace("\\/", "/") }
+                .filter { !isPreviewOrAdStream(it) }
+                .distinct().toList()
+            val name = b.label.takeIf { it.isNotBlank() && it.length <= 20 }
+                ?: "官网播放源${i + 1}"
+            urls.forEachIndexed { j, u ->
+                val label = if (urls.size > 1) "$name-${j + 1}" else name
+                if (out.none { it.embedUrl == u }) out.add(StreamSource(label, u))
+            }
+        } catch (e: Exception) { /* 单个源失败继续下一个 */ }
+    }
+    return out
+}
+
 private fun parseGenericDetail(
     html: String, fallback: Video, config: ExtSiteConfig, detailUrl: String
 ): ExtDetail {
@@ -1743,7 +1884,8 @@ private fun parseGenericDetail(
     // MJV 正片源在 mvarr 加密条目里（vfcz_1080p/720p -> play.php），页面明文
     // mp4 全是相关推荐预览；源列表走下方 sources 选源播放，不拿预览流充数。
     var stream = when (config.siteId) {
-        "mjv001_com", "jav777_xyz" -> null
+        // JavMost 正片在官网 select_part 接口里，页面明文流多为广告/预览
+        "mjv001_com", "jav777_xyz", "javmost_ws" -> null
         // 91Porna 原站播放 API：POST /api/videos/{video_key}/playback -> streams.main
         "91porna_com" -> fetch91Stream(detailUrl)
         else -> findStream(html)
@@ -1773,6 +1915,8 @@ private fun parseGenericDetail(
             .distinct()
             .map { StreamSource("原站播放源", it) }
         "jav_guru" -> parseGuruSources(html, doc)
+        // JavMost 官网播放源：select_part 接口返回 embed/m3u8
+        "javmost_ws" -> fetchJavMostSources(html, detailUrl)
         // Coser.TV 镜像：页面 JSON mirrors[{provider,embed}]
         "coser_tv" -> Regex(
             """"provider"\s*:\s*"([^"]+)"\s*,\s*"embed"\s*:\s*"([^"]+)""""
@@ -1908,7 +2052,7 @@ private val JAVDB_DETAIL_JS = """
     if(sources.length>=10) break;
   }
   var images=[],iseen={};
-  var imgEls=document.querySelectorAll('.preview-images img,.tile-images img,.video-images img,a[data-fancybox] img,.columns img');
+  var imgEls=document.querySelectorAll('.preview-images img,.tile-images img,.video-images img,a[data-fancybox] img,.columns img,.art-content img,.detail-content img,article img,.content img');
   for(var im=0;im<imgEls.length;im++){
     var iu=imgEls[im].getAttribute('data-src')||imgEls[im].src||'';
     if(!iu||iseen[iu]||/logo|icon|avatar/.test(iu)) continue;
@@ -1926,12 +2070,49 @@ private val JAVDB_DETAIL_JS = """
     related.push({code:rm[1],title:(rimg.alt||rm[1]),thumb:rimg.getAttribute('data-src')||rimg.src||''});
     if(related.length>=12) break;
   }
+  // 官方评论区：只提取当前视频详情页自身的评论（按详情页 DOM 提取，不缓存不串）；
+  // JavDB 详情页短评/评论（Bulma media 结构，兼容多种类名）
+  var comments=[],cseen={};
+  var cNodes=document.querySelectorAll(
+    '.review-item,.comment-item,#reviews .media,.reviews .media,' +
+    '.review-list .media,article.media,.message.review');
+  for(var ci=0;ci<cNodes.length;ci++){
+    var cn=cNodes[ci];
+    // 含其他视频链接的节点是相关推荐卡片，不是本视频评论，跳过防串
+    if(cn.querySelector('a[href*="/v/"]')) continue;
+    var ctext=(cn.innerText||'').replace(/\s+/g,' ').trim();
+    if(ctext.length<4) continue;
+    var userEl=cn.querySelector('a[href*="/users/"],.review-user,.comment-user,strong');
+    var user=userEl?(userEl.innerText||'').replace(/\s+/g,' ').trim():'';
+    var timeEl=cn.querySelector('time,.review-time,.comment-time,.date');
+    var ctime=timeEl?((timeEl.getAttribute&&timeEl.getAttribute('datetime'))||timeEl.innerText||'').trim():'';
+    if(!ctime){ var tm=ctext.match(/20\d{2}[-/]\d{1,2}[-/]\d{1,2}( \d{1,2}:\d{2})?/); ctime=tm?tm[0]:''; }
+    var stars=(ctext.match(/★/g)||[]).length;
+    var ratingEl=cn.querySelector('.rating,.score,[class*="star"]');
+    var rating=stars>0?('★'.repeat(stars)):
+      (ratingEl?(ratingEl.innerText||'').replace(/\s+/g,' ').trim().slice(0,12):'');
+    var paras=cn.querySelectorAll('p,.content,.review-content,.comment-content');
+    var content='';
+    for(var pi=0;pi<paras.length;pi++){
+      var pt=(paras[pi].innerText||'').replace(/\s+/g,' ').trim();
+      if(pt.length>content.length) content=pt;
+    }
+    if(!content) content=ctext;
+    if(user&&content.indexOf(user)===0) content=content.slice(user.length).trim();
+    if(content.length<2||content.length>600) content=content.slice(0,600);
+    var ckey=user+'|'+content.slice(0,40);
+    if(cseen[ckey]) continue;
+    cseen[ckey]=1;
+    comments.push({user:user||'JavDB 用户',time:ctime,content:content,rating:rating});
+    if(comments.length>=30) break;
+  }
   var bodyText=document.body?document.body.innerText:'';
   var dateM=bodyText.match(/(20\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
   return JSON.stringify({
     title:(h1?h1.innerText.trim():'')||meta('og:title')||document.title||'',
     cover:meta('og:image'),info:info,genres:genres.slice(0,12),
     actresses:actresses.slice(0,8),streams:streams,magnets:magnets,sources:sources,images:images,related:related,
+    comments:comments,
     releaseDate:dateM?dateM[0]:''
   });
 })()
@@ -2187,7 +2368,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var preloadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
 
     fun preloadNextPage() {
-        if (config.kind != ExtSiteKind.JAVDB || searchKeyword != null) return
+        // JavDB + WebView 站（JavDock 等卡验证慢）：后台预加载下一页入缓存，翻页秒开
+        if ((config.kind != ExtSiteKind.JAVDB && !config.useWebViewExtract) ||
+            searchKeyword != null
+        ) return
         if (page >= totalPages) return
         val nextUrl = extListUrl(config, category, searchKeyword, page + 1)
         if (ExtListCache.get(nextUrl) != null) return
@@ -2203,10 +2387,15 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 wv.loadUrl(nextUrl)
                 val deadline = System.currentTimeMillis() + 20_000
                 while (System.currentTimeMillis() < deadline) {
-                    delay(400)
-                    val json = unwrapJsJsonExt(wv.evalJsExt(JAVDB_LIST_JS)) ?: continue
+                    delay(350)
+                    val json = unwrapJsJsonExt(
+                        wv.evalJsExt(
+                            if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS
+                            else genericListJs(config)
+                        )
+                    ) ?: continue
                     val items = json.optJSONArray("items") ?: continue
-                    if (items.length() < 12) continue
+                    if (items.length() < 8) continue
                     val list = mutableListOf<Video>()
                     for (i in 0 until items.length()) {
                         val o = items.optJSONObject(i) ?: continue
@@ -2271,7 +2460,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 var lastCount = -1
                 var reloaded = false
                 while (System.currentTimeMillis() < deadline) {
-                    delay(if (config.kind == ExtSiteKind.JAVDB) 350 else 700)
+                    // 轮询 350ms（原 WebView 站 700ms）：JavDock 等卡验证站提速
+                    delay(350)
                     // 年龄门/进入按钮自动点击（MJV 年龄门是 input[type=submit]
                     // value=同意(enter)，旧选择器 button,a 选不到）+ 分步滚动触发懒加载
                     wv.evalJsExt(
@@ -2293,6 +2483,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     val accept = when {
                         // CF 站每页约 20 条：满页稳定即接受，不等凑 24
                         config.kind == ExtSiteKind.JAVDB && count >= 20 && elapsed >= 700 -> true
+                        // JavDock 每页约 12 条：满页即接受，不等稳定轮次（卡验证提速）
+                        config.siteId == "javdock_com" && count >= 12 && elapsed >= 800 -> true
+                        config.siteId == "javdock_com" && count >= 8 &&
+                            stablePolls >= 1 && elapsed >= 1_500 -> true
                         count >= 20 && stablePolls >= 1 && elapsed >= 1_200 -> true
                         count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
                         count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
@@ -2418,8 +2612,26 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             for (idx in order) {
                 val source = detail.sources[idx]
                 Toast.makeText(context, "正在解析 ${source.name}…", Toast.LENGTH_SHORT).show()
-                val found = withContext(Dispatchers.IO) {
+                var found = withContext(Dispatchers.IO) {
                     resolveEmbedStream(source.embedUrl, detailUrl)
+                }
+                // 直连解析不到（如 JavMost dooplayer embed 直连 204）：隐藏 WebView
+                // 真实加载 embed 页提取正片流（性能条目/DOM），再失败才换源/跨源
+                if (found == null && webView != null && source.embedUrl.startsWith("http")) {
+                    val wv = webView!!
+                    wv.loadUrl(source.embedUrl)
+                    val deadline = System.currentTimeMillis() + 12_000
+                    while (System.currentTimeMillis() < deadline && found == null) {
+                        delay(800)
+                        val json = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
+                        val streams = json?.optJSONArray("streams")
+                        if (streams != null && streams.length() > 0) {
+                            val s = streams.optString(0)
+                            if (s.startsWith("http") && !isPreviewOrAdStream(s)) {
+                                found = s to source.embedUrl
+                            }
+                        }
+                    }
                 }
                 if (found != null) {
                     resolving = false
@@ -2463,8 +2675,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         val hasStream = (j.optJSONArray("streams")?.length() ?: 0) > 0
                         val hasSources = (j.optJSONArray("sources")?.length() ?: 0) > 0
                         val hasMagnets = (j.optJSONArray("magnets")?.length() ?: 0) > 0
+                        // 写真详情无流：图片够多即接受，不等满 15 秒
+                        val hasImages = (j.optJSONArray("images")?.length() ?: 0) > 1
                         // 等正片流出现（跳过广告预-roll），最多等 15 秒
-                        if (hasStream || hasSources || hasMagnets ||
+                        if (hasStream || hasSources || hasMagnets || hasImages ||
                             System.currentTimeMillis() - startedAt > 15_000
                         ) break
                     }
@@ -2531,13 +2745,26 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 meta = o.optString("meta")
                             )
                         }
+                    } ?: emptyList(),
+                    comments = json.optJSONArray("comments")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val content = o.optString("content")
+                            if (content.isBlank()) null else ExtComment(
+                                user = o.optString("user").ifBlank { "JavDB 用户" },
+                                time = o.optString("time"),
+                                content = content,
+                                rating = o.optString("rating")
+                            )
+                        }
                     } ?: emptyList()
                 )
                 if (config.kind == ExtSiteKind.JAVDB) {
                     // JavDB 点按弹出详情（官方截图+磁力），在线播放在弹窗内：
                     // 有流直接播，无流自动全站跨源找寻播放（无需切换站点）
                     javdbDetail = video to detail
-                } else if (detail.sources.isNotEmpty()) {
+                } else if (detail.sources.isNotEmpty() || detail.images.size > 1) {
+                    // 写真详情（图集）直接弹详情浏览，不跨源找视频
                     javdbDetail = video to detail
                 } else if (stream.isNullOrBlank()) {
                     if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
@@ -2624,18 +2851,30 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     openWebDetail(video, rawId)
                 } else {
                     val detailUrl = extDetailUrl(config, rawId)
+                    // JavMost 点按立即响应：先弹详情占位，后台加载官网播放源再刷新弹窗
+                    if (config.siteId == "javmost_ws") {
+                        javdbDetail = video to ExtDetail(
+                            title = video.title, cover = video.thumbnailUrl,
+                            stream = null, details = null,
+                            infoText = "正在加载 JavMost 官网播放源…"
+                        )
+                    }
                     val detail = withContext(Dispatchers.IO) {
                         fetchHtml(detailUrl)?.let { parseGenericDetail(it, video, config, detailUrl) }
                     }
                     resolving = false
                     when {
                         detail == null -> {
+                            javdbDetail = null
                             Toast.makeText(context, "详情加载失败，已为你打开网页版", Toast.LENGTH_LONG).show()
                             webFallbackUrl = detailUrl; showWebFallback = true
                         }
                         detail.sources.isNotEmpty() || detail.images.size > 1 ->
                             javdbDetail = video to detail
-                        !detail.stream.isNullOrBlank() -> openPlayer(video, detail, detailUrl)
+                        !detail.stream.isNullOrBlank() -> {
+                            javdbDetail = null
+                            openPlayer(video, detail, detailUrl)
+                        }
                         else -> if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
                     }
                 }
@@ -2713,7 +2952,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
         }
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-            if (config.useWebViewExtract || config.detailWebView) {
+            // JavMost 官网 embed 直连可能 204，需隐藏 WebView 提取兜底
+            if (config.useWebViewExtract || config.detailWebView ||
+                config.siteId == "javmost_ws"
+            ) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
@@ -3264,6 +3506,63 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                                     ).show()
                                                 }
                                             }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (config.kind == ExtSiteKind.JAVDB) {
+                            Text(
+                                text = "官方评论区（${detail.comments.size}）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (detail.comments.isEmpty()) {
+                                Text(
+                                    text = "未提取到官方评论（可能暂无评论或需登录后查看），可网页版打开查看",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                detail.comments.forEach { comment ->
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().glassCard(16.dp)
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = comment.user,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (comment.rating.isNotBlank()) {
+                                                Text(
+                                                    text = comment.rating,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFFF2B705)
+                                                )
+                                            }
+                                            if (comment.time.isNotBlank()) {
+                                                Text(
+                                                    text = comment.time,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = comment.content,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }

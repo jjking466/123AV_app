@@ -1212,11 +1212,31 @@ private fun JavDbAccountSection() {
     var showLogin by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var syncWebView by remember { mutableStateOf<WebView?>(null) }
+    // 同步用 WebView 离屏按需创建，绝不以 AndroidView 嵌进可滚动 Column：
+    // v1.1.7 隐藏 WebView 在滚动容器里被测成整屏白块，盖住设置内容（白屏）。
+    val syncWebViewRef = remember { arrayOfNulls<WebView>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            syncWebViewRef[0]?.destroy()
+            syncWebViewRef[0] = null
+        }
+    }
 
     fun syncFavorites() {
-        val wv = syncWebView ?: return
         if (syncing) return
+        val wv = syncWebViewRef[0] ?: runCatching {
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webViewClient = WebViewClient()
+            }
+        }.getOrElse {
+            status = "WebView 不可用，无法同步 JavDB 收藏"
+            Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+            return
+        }.also { syncWebViewRef[0] = it }
         syncing = true
         status = "正在同步 JavDB 官方收藏…"
         scope.launch {
@@ -1327,21 +1347,6 @@ private fun JavDbAccountSection() {
         }
     }
 
-    // 隐藏 WebView：同步收藏时复用登录 Cookie
-    AndroidView(
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                webViewClient = WebViewClient()
-                syncWebView = this
-            }
-        },
-        modifier = Modifier.size(1.dp)
-    )
-
     if (showLogin) {
         Dialog(
             onDismissRequest = { showLogin = false },
@@ -1377,7 +1382,7 @@ private fun JavDbAccountSection() {
                             loadUrl("https://javdb.com/login")
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxWidth().weight(1f)
                 )
             }
         }
