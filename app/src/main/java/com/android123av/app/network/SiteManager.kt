@@ -207,10 +207,6 @@ object SiteManager {
         VideoSite(
             id = "javrate_com", name = "JavRate", baseUrl = "https://javrate.com",
             description = "JavRate（原生玻璃）", testPath = "/"
-        ),
-        VideoSite(
-            id = "melonstube_com", name = "MelonsTube", baseUrl = "https://melonstube.com",
-            description = "MelonsTube（原生玻璃）", testPath = "/"
         )
         // 1av.to 已变为迁移公告页（无视频列表），2026-12 移除；
         // 已保存旧站点 ID 的用户经 loadSelectedSite 回退到默认站。

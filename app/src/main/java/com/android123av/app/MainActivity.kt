@@ -128,7 +128,6 @@ fun MyApplicationApp() {
         "airav_io" -> AIRAV_CONFIG
         "xmorex_com" -> XMOREX_CONFIG
         "javrate_com" -> JAVRATE_CONFIG
-        "melonstube_com" -> MELONSTUBE_CONFIG
         else -> null
     }
 

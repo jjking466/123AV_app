@@ -625,8 +625,7 @@ val PORNA91_CONFIG = ExtSiteConfig(
     linkRegex = """/comic/index/(?:av)?detail\?video_key=([A-Za-z0-9]+)""",
     detailPath = "/comic/index/detail?video_key={id}",
     searchPath = "/comic/index/search?keyword={q}",
-    pageStyle = "query_page",
-    detailWebView = true
+    pageStyle = "query_page"
 )
 
 val DFJAV_CONFIG = ExtSiteConfig(
@@ -802,16 +801,6 @@ val JAVRATE_CONFIG = ExtSiteConfig(
     pageStyle = "query_page"
 )
 
-val MELONSTUBE_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "melonstube_com",
-    titleMain = "Melons", titleAccent = "Tube", baseUrl = "https://melonstube.com", mirrors = listOf("https://www.melonstube.com"),
-    categories = listOf(ExtCategory("全部", "/zh"), ExtCategory("日本极端", "/zh/category/japanese-extreme")),
-    useWebViewExtract = true,
-    linkRegex = """/zh/([a-z0-9\-]{4,})/""",
-    detailPath = "/zh/{id}/",
-    searchPath = "/zh/search/{q}",
-    pageStyle = "query_page"
-)
 
 private const val EXT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
@@ -886,6 +875,8 @@ private fun applyMirror(config: ExtSiteConfig, url: String): String {
 
 private fun fetchHtmlRaw(url: String, referer: String? = null): String? = try {
     val builder = Request.Builder().url(url).header("User-Agent", EXT_UA)
+        // MJV 无中文 Accept-Language 时服务端不下发 mvarr 播放源数据（实测）
+        .header("Accept-Language", "zh-CN,zh;q=0.9")
     if (referer != null) builder.header("Referer", referer)
     // MJV 详情页无此 cookie 只返回年龄门页（实测）
     if (url.contains("mjv001.com")) {
@@ -1422,62 +1413,73 @@ private fun extractLinks(doc: org.jsoup.nodes.Document): List<MagnetItem> {
 }
 
 /**
- * MJV 详情播放流：页面 mvarr['11_1'/'10_1'] 数组内为加密条目
- * [id, enc, html, urlPrefix, urlSuffix, html]，原站 JS（content_mv_protect.js）
- * 先 decrypto（按 chr(base+97) 切分、parseInt(base) 后 xor）得到 Base64，
- * 再 AES-CBC/PKCS7 解密（key=argdeqweqweqwe、iv=hdddedg252，均在页面内），
- * 最终 src = urlPrefix + 明文 + urlSuffix。部分地区/IP 页面不下发 mvarr，
- * 此时返回 null，由跨源自动播放兜底。
+ * MJV 详情播放源（与原站一致）：SERVER vfcz_1080p（mvarr['10_1']）/
+ * vfcz_720p（mvarr['11_1']）。条目 [id, enc, html, urlPrefix, urlSuffix, html]，
+ * 原站 JS（content_mv_protect.js）decrypto（chr(base+97) 切分、parseInt(base)
+ * 后 xor）得到 Base64，再 AES-CBC/PKCS7 解密（key/iv 在页面内），明文是
+ * play.php 的 id 参数，最终 iframe src = urlPrefix + 明文 + urlSuffix
+ * （//mjv001.com/js/player/play.php?numresolution=1080|720&id=...），
+ * 并非直链 m3u8——旧代码要求解密结果含 .m3u8/.mp4 故永远失败。
+ * 点选源后由 resolveEmbedStream 打开 play.php 提取正片 m3u8。
+ * 注意：详情请求必须带中文 Accept-Language，否则服务端不下发 mvarr。
  */
-private fun parseMjvStream(html: String): String? = try {
+private fun parseMjvSources(html: String): List<StreamSource> = try {
     fun jsVar(name: String): String? =
         Regex("""$name\s*=\s*'?([^';]+)'?;""").find(html)?.groupValues?.get(1)?.trim()
-    val key = jsVar("argdeqweqweqwe") ?: return null
-    val iv = jsVar("hdddedg252") ?: return null
-    val base = jsVar("hcdeedg252")?.toIntOrNull() ?: return null
-    val xor = jsVar("hadeedg252")?.toIntOrNull() ?: return null
-    val sep = (base + 97).toChar().toString()
-    // 优先 720p（11_1，原站默认），其次 1080p（10_1）
-    val blocks = listOf("11_1", "10_1").mapNotNull { tag ->
-        Regex("""mvarr\[['"]$tag['"]]\s*=\s*(\[.*?]);""", RegexOption.DOT_MATCHES_ALL)
-            .find(html)?.groupValues?.get(1)
-    }
-    var result: String? = null
-    for (block in blocks) {
-        if (result != null) break
-        val entries = Regex(
-            """\[\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'"""
-        ).findAll(block)
-        for (e in entries) {
-            val enc = e.groupValues[2]
-            if (enc.isBlank()) continue
-            val b64 = enc.split(sep).mapNotNull { part ->
-                part.toIntOrNull(base)?.let { (it xor xor).toChar() }
-            }.joinToString("")
-            val plain = try {
-                val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
-                cipher.init(
-                    javax.crypto.Cipher.DECRYPT_MODE,
-                    javax.crypto.spec.SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
-                    javax.crypto.spec.IvParameterSpec(iv.toByteArray(Charsets.UTF_8))
-                )
-                String(
-                    cipher.doFinal(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)),
-                    Charsets.UTF_8
-                )
-            } catch (ex: Exception) {
-                null
-            } ?: continue
-            val url = e.groupValues[3] + plain + e.groupValues[4]
-            if (url.startsWith("http") && (url.contains(".m3u8") || url.contains(".mp4")) && !isPreviewOrAdStream(url)) {
-                result = url
-                break
+    val key = jsVar("argdeqweqweqwe")
+    val iv = jsVar("hdddedg252")
+    val base = jsVar("hcdeedg252")?.toIntOrNull()
+    val xor = jsVar("hadeedg252")?.toIntOrNull()
+    if (key == null || iv == null || base == null || xor == null) {
+        emptyList()
+    } else {
+        val sep = (base + 97).toChar().toString()
+        listOf("10_1" to "vfcz_1080p", "11_1" to "vfcz_720p").mapNotNull { (tag, name) ->
+            val block = Regex(
+                """mvarr\[['"]$tag['"]]\s*=\s*(\[.*?]);""", RegexOption.DOT_MATCHES_ALL
+            ).find(html)?.groupValues?.get(1) ?: return@mapNotNull null
+            val entries = Regex(
+                """\[\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'"""
+            ).findAll(block)
+            var source: StreamSource? = null
+            for (e in entries) {
+                val enc = e.groupValues[2]
+                if (enc.isBlank()) continue
+                val b64 = enc.split(sep).mapNotNull { part ->
+                    part.toIntOrNull(base)?.let { (it xor xor).toChar() }
+                }.joinToString("")
+                val plain = try {
+                    val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+                    cipher.init(
+                        javax.crypto.Cipher.DECRYPT_MODE,
+                        javax.crypto.spec.SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
+                        javax.crypto.spec.IvParameterSpec(iv.toByteArray(Charsets.UTF_8))
+                    )
+                    String(
+                        cipher.doFinal(
+                            android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        ),
+                        Charsets.UTF_8
+                    )
+                } catch (ex: Exception) {
+                    null
+                } ?: continue
+                // 明文为 play.php id token；字符集异常说明解密不可靠，跳过该源
+                if (plain.length < 16 ||
+                    !plain.all { it.isLetterOrDigit() || it in "+/=_-" }
+                ) continue
+                var url = e.groupValues[3] + plain + e.groupValues[4]
+                if (url.startsWith("//")) url = "https:$url"
+                if (url.startsWith("http") && !isPreviewOrAdStream(url)) {
+                    source = StreamSource(name, url)
+                    break
+                }
             }
+            source
         }
     }
-    result
 } catch (e: Exception) {
-    null
+    emptyList()
 }
 
 /** Dean Edwards packer 解包（FileMoon/LuluStream 等 embed 页把 m3u8 藏在 packed JS 里）。 */
@@ -1576,6 +1578,26 @@ private fun resolveEmbedStream(embedUrl: String, referer: String): Pair<String, 
         }
     }
     findStreamIn(html)?.let { return it to url }
+    // JAV777 player777G：ajax get3G.php 返回移位混淆 JS（每字符 -5 后 URL 解码）
+    Regex("""ajax\.open\s*\(\s*"GET",\s*"([^"]*get3G\.php[^"]*)"""").find(html)
+        ?.groupValues?.get(1)?.let { ajaxPath ->
+            val ajaxUrl = if (ajaxPath.startsWith("http")) ajaxPath
+            else url.substringBeforeLast("/") + "/" + ajaxPath
+            val resp = fetchHtml(ajaxUrl, referer = url)
+            val enc = resp?.let {
+                Regex("""ccsJsCmds = '([^']+)'""").find(it)?.groupValues?.get(1)
+            }
+            if (enc != null) {
+                val decoded = try {
+                    java.net.URLDecoder.decode(
+                        enc.map { (it.code - 5).toChar() }.joinToString(""), "UTF-8"
+                    )
+                } catch (e: Exception) {
+                    null
+                }
+                if (decoded != null) findStreamIn(decoded)?.let { return it to url }
+            }
+        }
     // Streamtape：#ideoolink 内 //streamtape.com/get_video?id=...&token=...
     Regex("""(//streamtape\.com/get_video\?[^"< ]+)""").find(html)
         ?.groupValues?.get(1)?.let { return "https:$it" to url }
@@ -1669,6 +1691,30 @@ private fun parseGuruSources(html: String, doc: org.jsoup.nodes.Document): List<
     return out
 }
 
+
+/** 91Porna 原站播放 API（详情页 dxPlayback 同款）：POST 返回 streams.main m3u8。 */
+private fun fetch91Stream(detailUrl: String): String? = try {
+    val id = Regex("""video_key=([A-Za-z0-9]+)""").find(detailUrl)?.groupValues?.get(1)
+    if (id == null) null else {
+        val body = "{}".toRequestBody("application/json".toMediaType())
+        val req = Request.Builder()
+            .url("https://91porna.com/api/videos/$id/playback")
+            .header("User-Agent", EXT_UA)
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .header("Referer", detailUrl)
+            .post(body)
+            .build()
+        getOkHttpClient().newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            Regex(""""main"\s*:\s*"([^"]+\.m3u8[^"]*)"""")
+                .find(text)?.groupValues?.get(1)?.replace("\\u0026", "&")
+                ?.replace("\\/", "/")
+        }
+    }
+} catch (e: Exception) {
+    null
+}
+
 private fun parseGenericDetail(
     html: String, fallback: Video, config: ExtSiteConfig, detailUrl: String
 ): ExtDetail {
@@ -1690,9 +1736,14 @@ private fun parseGenericDetail(
                 .map { it.value }
                 .firstOrNull { !isPreviewOrAdStream(it) }
     }
-    // MJV 正片在 mvarr 加密条目里，页面明文 mp4 全是相关推荐预览，必须优先解密；
-    // 解密失败返回 null 走跨源完整版，不要拿预览流充数。
-    var stream = if (config.siteId == "mjv001_com") parseMjvStream(html) else findStream(html)
+    // MJV 正片源在 mvarr 加密条目里（vfcz_1080p/720p -> play.php），页面明文
+    // mp4 全是相关推荐预览；源列表走下方 sources 选源播放，不拿预览流充数。
+    var stream = when (config.siteId) {
+        "mjv001_com", "jav777_xyz" -> null
+        // 91Porna 原站播放 API：POST /api/videos/{video_key}/playback -> streams.main
+        "91porna_com" -> fetch91Stream(detailUrl)
+        else -> findStream(html)
+    }
     if (stream == null) {
         val iframeSrc = doc.select("iframe[src]").map { it.absUrl("src") }
             .firstOrNull {
@@ -1711,6 +1762,12 @@ private fun parseGenericDetail(
         .map { it.text().trim() }.filter { it.isNotBlank() && it.length <= 16 }
         .distinct().take(10)
     val sources = when (config.siteId) {
+        "mjv001_com" -> parseMjvSources(html)
+        // JAV777 原站播放源：详情 iframe player777G.php（get3G 混淆流）
+        "jav777_xyz" -> doc.select("iframe[src]").map { it.absUrl("src") }
+            .filter { it.contains("player777") || it.contains("520cc") }
+            .distinct()
+            .map { StreamSource("原站播放源", it) }
         "jav_guru" -> parseGuruSources(html, doc)
         // Coser.TV 镜像：页面 JSON mirrors[{provider,embed}]
         "coser_tv" -> Regex(
@@ -2127,7 +2184,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     if (count == lastCount && count > 0) stablePolls++ else stablePolls = 0
                     lastCount = count
                     val accept = when {
-                        // MelonsTube 等 CF 站每页约 20 条：满页稳定即接受，不等凑 24
+                        // CF 站每页约 20 条：满页稳定即接受，不等凑 24
                         count >= 20 && stablePolls >= 1 && elapsed >= 1_200 -> true
                         count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
                         count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
@@ -2529,7 +2586,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
         }
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-            if (config.useWebViewExtract) {
+            if (config.useWebViewExtract || config.detailWebView) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
