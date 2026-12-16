@@ -264,6 +264,7 @@ struct ExtDetailView: View {
         if config.kind == .helloav {
             loaded = await ExtAPI.fetchHelloAvDetail(
                 config: config, rawId: item.rawId, fallback: item)
+            if loaded == nil { loaded = await loadDetailViaWebView() }
         } else if config.useWebViewExtract || config.detailWebView {
             loaded = await loadDetailViaWebView()
             if loaded == nil, !config.useWebViewExtract {
@@ -271,6 +272,16 @@ struct ExtDetailView: View {
             }
         } else {
             loaded = await loadDetailDirect()
+            // 直连详情失败自动切 WKWebView 提取（iOS 原生结构回退链）。
+            if loaded == nil { loaded = await loadDetailViaWebView() }
+        }
+        // 多源列表恒含原网站播放源地址：原站详情页本身作为最后原站源，
+        // 原生流加载不了时可切换解析原站源播放（仍走 AVPlayer）。
+        if var detail = loaded,
+           !detail.sources.contains(where: { $0.embedUrl == detailUrl }) {
+            detail.sources.append(
+                StreamSource(name: "原站页面源", embedUrl: detailUrl))
+            loaded = detail
         }
 
         guard let loadedDetail = loaded else {

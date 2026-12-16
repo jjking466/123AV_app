@@ -26,7 +26,7 @@ struct VideoDetailView: View {
                     Text(detail?.title ?? item.title)
                         .font(.system(size: 17, weight: .bold))
 
-                    if episodes.count > 1 {
+                    if !episodes.isEmpty {
                         episodePicker
                     }
 
@@ -100,7 +100,7 @@ struct VideoDetailView: View {
 
     private var episodePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("视频部分")
+            Text("原站播放源")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {

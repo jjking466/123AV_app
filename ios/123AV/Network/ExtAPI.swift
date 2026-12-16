@@ -881,6 +881,57 @@ extension ExtAPI {
         return out
     }
 
+    /// 原网站播放源地址：详情页 iframe embed、data-embed/data-src/data-link、
+    /// play.php/player*.php 等原站播放器地址，全部进多源列表可切换。
+    /// 视频流加载不了时用户可切原站源（解析后仍走 AVPlayer 原生播放）。
+    static func originalSources(_ html: String, baseUrl: String) -> [StreamSource] {
+        var urls: [String] = []
+        func add(_ raw: String) {
+            var src = HTMLParser.decodeEntities(raw)
+                .replacingOccurrences(of: "\\/", with: "/")
+                .trimmingCharacters(in: .whitespaces)
+            if src.hasPrefix("//") { src = "https:" + src }
+            else if src.hasPrefix("/") { src = trimSlash(baseUrl) + src }
+            let lower = src.lowercased()
+            guard src.hasPrefix("http"), !lower.contains("ads"),
+                  !lower.contains("googletagmanager"), !lower.contains("doubleclick"),
+                  !lower.hasSuffix(".js"), !lower.hasSuffix(".css"),
+                  !urls.contains(src)
+            else { return }
+            urls.append(src)
+        }
+        for src in iframeSources(html, baseUrl: baseUrl) { add(src) }
+        for match in regexMatches(
+            #"(?:data-embed|data-src|data-link|data-url|data-video)\s*=\s*"([^"]+)""#, in: html) {
+            let value = group(match, 1, in: html)
+            let lower = value.lowercased()
+            if lower.contains("embed") || lower.contains("player")
+                || lower.contains("play.php") || lower.contains("/e/")
+                || lower.contains("video") {
+                add(value)
+            }
+        }
+        for match in regexMatches(
+            #"(https?:)?//[^"'\s<>]*(?:play\.php|player[0-9A-Za-z]*\.php|/embed/|/e/)[^"'\s<>]*"#,
+            in: html.replacingOccurrences(of: "\\/", with: "/")) {
+            add(group(match, 0, in: html.replacingOccurrences(of: "\\/", with: "/")))
+        }
+        return urls.prefix(10).enumerated().map {
+            StreamSource(name: $0.offset == 0 ? "原站播放源" : "原站源\($0.offset + 1)",
+                         embedUrl: $0.element)
+        }
+    }
+
+    /// 合并多源：站点专用源在前，原站源补齐，去重。
+    static func mergeSources(_ primary: [StreamSource],
+                             _ extra: [StreamSource]) -> [StreamSource] {
+        var out = primary
+        for source in extra where !out.contains(where: { $0.embedUrl == source.embedUrl }) {
+            out.append(source)
+        }
+        return out
+    }
+
     static func parseGenericDetail(html: String, fallback: VideoItem,
                                    config: ExtSiteConfig, detailUrl: String) async -> ExtDetail {
         let title = firstGroup("<h1[^>]*>(.*?)</h1>", in: html).map(stripTags)
@@ -916,7 +967,7 @@ extension ExtAPI {
             }
             if genres.count >= 10 { break }
         }
-        let sources: [StreamSource]
+        var sources: [StreamSource]
         switch config.siteId {
         case "mjv001_com":
             sources = parseMjvSources(html)
@@ -943,6 +994,8 @@ extension ExtAPI {
         default:
             sources = []
         }
+        // 所有站多源列表都包含原网站播放源地址（embed/play.php 等）。
+        sources = mergeSources(sources, originalSources(html, baseUrl: config.baseUrl))
         var images: [String] = []
         if config.siteId == "cosplaytele_com" {
             for match in regexMatches("<img[^>]+(?:data-src|data-lazy-src|src)=\"([^\"]+)\"", in: html) {
@@ -971,7 +1024,9 @@ extension ExtAPI {
             .components(separatedBy: "｜").first ?? fallback.title
         var cover = ogMeta(html, "og:image")
         if let c = cover, c.contains("og-share") { cover = nil }
-        return ExtDetail(title: title, cover: cover ?? fallback.coverURL, stream: stream)
+        return ExtDetail(
+            title: title, cover: cover ?? fallback.coverURL, stream: stream,
+            sources: originalSources(html, baseUrl: "https://aplovesoon.com"))
     }
 
     static func parseHohojDetail(html: String, fallback: VideoItem, baseUrl: String) async -> ExtDetail {
@@ -992,7 +1047,9 @@ extension ExtAPI {
             if !name.isEmpty, name.count <= 12, !genres.contains(name) { genres.append(name) }
             if genres.count >= 10 { break }
         }
-        return ExtDetail(title: title, cover: cover, stream: stream, genres: genres)
+        return ExtDetail(
+            title: title, cover: cover, stream: stream, genres: genres,
+            sources: originalSources(html, baseUrl: baseUrl))
     }
 
     /// HelloAVGirls 详情 API 取 hls（与安卓一致：/api/content/{id}）。
