@@ -10,6 +10,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -72,7 +77,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -90,7 +97,7 @@ import kotlin.coroutines.resume
  * 收藏/历史 ID 按站点前缀隔离。
  */
 
-enum class ExtSiteKind { JAVDB, APLOVESOON, HOHOJ, GENERIC_DIRECT, GENERIC_WEB }
+enum class ExtSiteKind { JAVDB, APLOVESOON, HOHOJ, GENERIC_DIRECT, GENERIC_WEB, HELLOAV }
 
 data class ExtCategory(val name: String, val path: String)
 
@@ -107,7 +114,11 @@ data class ExtSiteConfig(
     val detailPath: String = "",
     val searchPath: String = "",
     val pageStyle: String = "query_page", // query_page | path_page | query_p
-    val loginUrl: String = ""
+    val loginUrl: String = "",
+    // 列表可直连但详情有验证（如 PornBest 工作量验证）时详情走 WebView
+    val detailWebView: Boolean = false,
+    // 已知备用镜像域名（不编造未知域名）；主站失败自动切换
+    val mirrors: List<String> = emptyList()
 )
 
 val JAVDB_CONFIG = ExtSiteConfig(
@@ -175,21 +186,27 @@ val HOHOJ_CONFIG = ExtSiteConfig(
 
 
 val MJV_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "mjv001_com",
+    // 实测：mjv001.com 可直连（无 CF）；根路径 / 是年龄门页（同意按钮为
+    // input[type=submit]，旧 WebView 自动点击选不到），故「全部」用 /zh/ 首页
+    // 聚合列表，分类用原站 {cat}_list/all/{page}.html，详情需 YES_Eighteen cookie。
+    kind = ExtSiteKind.GENERIC_DIRECT, siteId = "mjv001_com",
     titleMain = "MJV", titleAccent = "18AV", baseUrl = "https://mjv001.com",
     categories = listOf(
-        ExtCategory("全部", "/"),
-        ExtCategory("中文字幕", "/zh/chinese_IamOverEighteenYearsOld/19/index.html"),
-        ExtCategory("有码", "/zh/censored_random/all/index.html"),
-        ExtCategory("无码", "/zh/uncensored_random/all/index.html"),
-        ExtCategory("薄码", "/zh/reducing-mosaic_random/all/index.html"),
-        ExtCategory("素人", "/zh/amateurjav_random/all/index.html")
+        ExtCategory("全部", "/zh/"),
+        ExtCategory("中文字幕", "/zh/chinese_list/all/1.html"),
+        ExtCategory("有码", "/zh/censored_list/all/1.html"),
+        ExtCategory("无码破解", "/zh/reducing-mosaic_list/all/1.html"),
+        ExtCategory("无码", "/zh/uncensored_list/all/1.html"),
+        ExtCategory("素人", "/zh/amateurjav_list/all/1.html"),
+        ExtCategory("国产自拍", "/zh/dt_list/all/1.html"),
+        ExtCategory("H动画", "/zh/animation_list/all/1.html"),
+        ExtCategory("同人", "/zh/doujin_list/all/1.html")
     ),
-    useWebViewExtract = true,
-    linkRegex = """/zh/([a-z\-]+_content/\d+/[^/]+\.html)""",
+    useWebViewExtract = false,
+    linkRegex = """/zh/([A-Za-z0-9\-]+_content/\d+/[^/]+\.html)""",
     detailPath = "/zh/{id}",
-    searchPath = "/zh/chinese_random/all/index.html",
-    pageStyle = "query_page"
+    searchPath = "/zh/fc_search/all/{q}/1.html",
+    pageStyle = "mjv_list"
 )
 
 val JABLE_CONFIG = ExtSiteConfig(
@@ -199,7 +216,10 @@ val JABLE_CONFIG = ExtSiteConfig(
         ExtCategory("全部", "/"),
         ExtCategory("最新", "/new-release/"),
         ExtCategory("热门", "/hot/"),
-        ExtCategory("最近更新", "/latest-updates/")
+        ExtCategory("最近更新", "/latest-updates/"),
+        ExtCategory("中文字幕", "/categories/chinese-subtitle/"),
+        ExtCategory("有码", "/categories/censored/"),
+        ExtCategory("无码", "/categories/uncensored/")
     ),
     useWebViewExtract = true,
     linkRegex = """/videos/([a-z0-9\-]+)/""",
@@ -260,6 +280,10 @@ val COSPLAYTELE_CONFIG = ExtSiteConfig(
     titleMain = "Cosplay", titleAccent = "Tele", baseUrl = "https://cosplaytele.com",
     categories = listOf(
         ExtCategory("全部", "/"),
+        ExtCategory("视频", "/category/video-cosplayyy/"),
+        ExtCategory("写真", "/category/cosplay/"),
+        ExtCategory("Cosplay Nude", "/category/cosplay-nudee/"),
+        ExtCategory("Cosplay Ero", "/category/cosplay-ero/"),
         ExtCategory("24小时", "/24-hours/"),
         ExtCategory("3天", "/3-day/"),
         ExtCategory("7天", "/7-day/")
@@ -272,17 +296,23 @@ val COSPLAYTELE_CONFIG = ExtSiteConfig(
 )
 
 val ROUVOD_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "rouvod_xyz",
+    // 实测：rouvod.xyz 可直连 SSR，详情 /v/{id}（旧正则 /video|watch 不匹配
+    // 导致提取为 0），分类为原站 /t/{标签}（24 条/页，?page=N），详情含 m3u8。
+    kind = ExtSiteKind.GENERIC_DIRECT, siteId = "rouvod_xyz",
     titleMain = "肉", titleAccent = "视频", baseUrl = "https://rouvod.xyz",
     categories = listOf(
         ExtCategory("全部", "/home"),
-        ExtCategory("热门", "/home?sort=hot"),
-        ExtCategory("最新", "/home?sort=new")
+        ExtCategory("国产AV", "/t/國產AV"),
+        ExtCategory("日本", "/t/日本"),
+        ExtCategory("自拍流出", "/t/自拍流出"),
+        ExtCategory("探花", "/t/探花"),
+        ExtCategory("OnlyFans", "/t/OnlyFans"),
+        ExtCategory("麻豆传媒", "/t/麻豆傳媒")
     ),
-    useWebViewExtract = true,
-    linkRegex = """/(?:video|watch|detail|play)/([A-Za-z0-9\-_]+)""",
-    detailPath = "/video/{id}",
-    searchPath = "/search?keyword={q}",
+    useWebViewExtract = false,
+    linkRegex = """/v/([A-Za-z0-9]+)""",
+    detailPath = "/v/{id}",
+    searchPath = "/search?q={q}",
     pageStyle = "query_page"
 )
 
@@ -308,10 +338,15 @@ val JAVCHU_CONFIG = ExtSiteConfig(
     titleMain = "Jav", titleAccent = "Chu", baseUrl = "https://javchu.com",
     categories = listOf(
         ExtCategory("全部", "/"),
+        ExtCategory("日本AV", "/search?genre=%E6%97%A5%E6%9C%ACAV"),
+        ExtCategory("中文字幕", "/search?tags%5B%5D=%E4%B8%AD%E6%96%87%E5%AD%97%E5%B9%95"),
+        ExtCategory("素人业余", "/search?genre=%E7%B4%A0%E4%BA%BA%E6%A5%AD%E9%A4%98"),
+        ExtCategory("高清无码", "/search?genre=%E9%AB%98%E6%B8%85%E7%84%A1%E7%A2%BC"),
+        ExtCategory("AI解码", "/search?genre=AI%E8%A7%A3%E7%A2%BC"),
+        ExtCategory("国产AV", "/search?genre=%E5%9C%8B%E7%94%A2AV"),
+        ExtCategory("国产素人", "/search?genre=%E5%9C%8B%E7%94%A2%E7%B4%A0%E4%BA%BA"),
         ExtCategory("最新上市", "/search?sort=%E6%9C%80%E6%96%B0%E4%B8%8A%E5%B8%82"),
-        ExtCategory("FC2", "/search?query=FC2"),
-        ExtCategory("Moodyz", "/search?query=Moodyz"),
-        ExtCategory("SOD", "/search?query=SOD+Create")
+        ExtCategory("FC2", "/search?query=FC2")
     ),
     useWebViewExtract = false,
     linkRegex = """javchu\.com/watch\?v=(\d+)""",
@@ -324,10 +359,21 @@ val COSER_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "coser_tv",
     titleMain = "Coser", titleAccent = ".TV", baseUrl = "https://coser.tv",
     categories = listOf(
-        ExtCategory("全部", "/zh-hans/latest/"),
-        ExtCategory("首页精选", "/zh-hans/"),
-        ExtCategory("热门趋势", "/zh-hans/trending/"),
-        ExtCategory("热门", "/zh-hans/most-viewed/")
+        ExtCategory("全部作品", "/zh-hans/latest/"),
+        ExtCategory("本周热门", "/zh-hans/trending/"),
+        ExtCategory("最多观看", "/zh-hans/most-viewed/"),
+        ExtCategory("原神", "/zh-hans/series/genshin-impact/"),
+        ExtCategory("崩坏：星穹铁道", "/zh-hans/series/honkai-star-rail/"),
+        ExtCategory("hololive", "/zh-hans/series/hololive/"),
+        ExtCategory("鸣潮", "/zh-hans/series/wuthering-waves/"),
+        ExtCategory("胜利女神：妮姬", "/zh-hans/series/goddess-of-victory-nikke/"),
+        ExtCategory("蔚蓝档案", "/zh-hans/series/blue-archive/"),
+        ExtCategory("绝区零", "/zh-hans/series/zenless-zone-zero/"),
+        ExtCategory("Re:从零开始", "/zh-hans/series/rezero/"),
+        ExtCategory("彩虹社", "/zh-hans/series/nijisanji/"),
+        ExtCategory("王者荣耀", "/zh-hans/series/honor-of-kings/"),
+        ExtCategory("命运-冠位指定", "/zh-hans/series/fategrand-order/"),
+        ExtCategory("赛马娘", "/zh-hans/series/uma-musume/")
     ),
     useWebViewExtract = false,
     linkRegex = """/zh-hans/post/([a-z0-9\\-]+)/""",
@@ -340,22 +386,54 @@ val COSER_CONFIG = ExtSiteConfig(
 val WUMAOBI_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "wumaobi_com",
     titleMain = "无毛", titleAccent = "逼", baseUrl = "https://wumaobi.com",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("图集", "/gallery"), ExtCategory("女优", "/actress"), ExtCategory("推荐", "/recommend")),
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("推荐", "/recommend"),
+        ExtCategory("FC2", "/series/FC2"),
+        ExtCategory("流出", "/series/Leak"),
+        ExtCategory("cos", "/search/cos"),
+        ExtCategory("乱交", "/search/%E4%B9%B1%E4%BA%A4"),
+        ExtCategory("巨乳", "/search/%E5%B7%A8%E4%B9%B3"),
+        ExtCategory("爆乳", "/search/%E7%88%86%E4%B9%B3"),
+        ExtCategory("美乳", "/search/%E7%BE%8E%E4%B9%B3"),
+        ExtCategory("素人", "/search/%E7%B4%A0%E4%BA%BA"),
+        ExtCategory("潮吹", "/search/%E6%BD%AE%E5%90%B9%E3%81%8D"),
+        ExtCategory("3P", "/search/3P"),
+        ExtCategory("骑乘位", "/search/%E9%A8%8E%E4%B9%97%E4%BD%8D"),
+        ExtCategory("野外", "/search/%E9%87%8E%E5%A4%96"),
+        ExtCategory("泳装", "/search/%E6%B0%B4%E7%9D%80"),
+        ExtCategory("按摩", "/search/%E3%83%9E%E3%83%83%E3%82%B5%E3%83%BC%E3%82%B8"),
+        ExtCategory("女仆", "/search/%E3%83%A1%E3%83%89"),
+        ExtCategory("白人", "/search/%E7%99%BD%E4%BA%BA"),
+        ExtCategory("图集", "/gallery"),
+        ExtCategory("女优", "/actress")
+    ),
     useWebViewExtract = false,
     linkRegex = """wumaobi\.com/(\d+-\d+-\d+\.html)""",
     detailPath = "/{id}",
-    searchPath = "/search/?keyword={q}",
-    pageStyle = "query_page"
+    searchPath = "/search/{q}",
+    pageStyle = "wmb_page"
 )
 
 val COSPURI_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "cospuri_com",
     titleMain = "Cos", titleAccent = "Puri", baseUrl = "https://www.cospuri.com",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("模特", "/")),
+    categories = listOf(
+        ExtCategory("全部", "/samples"),
+        ExtCategory("最新更新", "/updates"),
+        ExtCategory("Cosplay", "/samples?channel=cosplay"),
+        ExtCategory("Sex", "/samples?tag=Sex"),
+        ExtCategory("Latex", "/samples?tag=Latex"),
+        ExtCategory("POV", "/samples?tag=POV"),
+        ExtCategory("Cat Ears", "/samples?tag=Cat-Ears"),
+        ExtCategory("Creampie", "/samples?tag=Creampie"),
+        ExtCategory("Blowjob", "/samples?tag=Blowjob"),
+        ExtCategory("Massage", "/samples?tag=Massage")
+    ),
     useWebViewExtract = false,
-    linkRegex = """/model/([A-Za-z0-9\-]+)""",
-    detailPath = "/model/{id}",
-    searchPath = "/?s={q}",
+    linkRegex = """/sample\?id=([a-z0-9]+)""",
+    detailPath = "/sample?id={id}",
+    searchPath = "/samples?tag={q}",
     pageStyle = "query_page"
 )
 
@@ -378,36 +456,43 @@ val JAVBUS_CONFIG = ExtSiteConfig(
         ExtCategory("全部", "/"),
         ExtCategory("有码", "/"),
         ExtCategory("无码", "/uncensored"),
+        ExtCategory("有码类别", "/genre"),
+        ExtCategory("无码类别", "/uncensored/genre"),
+        ExtCategory("有码女优", "/actresses"),
+        ExtCategory("无码女优", "/uncensored/actresses"),
         ExtCategory("欧美", "/western")
     ),
     useWebViewExtract = true,
     linkRegex = """javbus\.com/([A-Za-z0-9\-]{3,})""",
     detailPath = "/{id}",
     searchPath = "/search/{q}",
-    pageStyle = "query_page"
+    pageStyle = "javbus_page"
 )
 
 val KISSJAV_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "kissjav_li",
     titleMain = "Kiss", titleAccent = "JAV", baseUrl = "https://kissjav.li",
     categories = listOf(
-        ExtCategory("全部", "/"),
-        ExtCategory("最新", "/latest-updates/"),
-        ExtCategory("热门", "/most-popular/"),
-        ExtCategory("JAV", "/categories/jav/"),
-        ExtCategory("FC2", "/categories/fc2ppv/"),
-        ExtCategory("韩国", "/categories/korean-porn/"),
-        ExtCategory("Korean BJ", "/categories/korean-bj/"),
-        ExtCategory("MyFans", "/categories/myfans/"),
-        ExtCategory("偷拍", "/categories/voyeur-jp/"),
+        ExtCategory("全部", "/latest-updates/"),
+        ExtCategory("Videos", "/latest-updates/"),
         ExtCategory("KVIP", "/categories/vip/"),
-        ExtCategory("JVIP", "/categories/jvip/")
+        ExtCategory("JVIP", "/categories/jvip/"),
+        ExtCategory("HOT", "/most-popular/"),
+        ExtCategory("Korean", "/categories/korean-porn/"),
+        ExtCategory("Korean BJ", "/categories/korean-bj/"),
+        ExtCategory("JAV", "/categories/jav/"),
+        ExtCategory("FC2PPV", "/categories/fc2ppv/"),
+        ExtCategory("MyFans", "/categories/myfans/"),
+        ExtCategory("Voyeur", "/categories/voyeur-jp/"),
+        ExtCategory("Playlists", "/playlists/"),
+        ExtCategory("Categories", "/categories/")
     ),
     useWebViewExtract = false,
-    linkRegex = """/video/(\d+)/""",
+    // 详情必须带 slug：/video/{id}/{slug}/，只带 id 返回 404
+    linkRegex = """/video/(\d+/[^/"]+)""",
     detailPath = "/video/{id}/",
     searchPath = "/search/?q={q}",
-    pageStyle = "path_page"
+    pageStyle = "kvs_page"
 )
 
 
@@ -430,63 +515,118 @@ val KANAV_CONFIG = ExtSiteConfig(
     linkRegex = """/index\.php/vod/play/id/(\d+)/""",
     detailPath = "/index.php/vod/play/id/{id}/sid/1/nid/1.html",
     searchPath = "/index.php/vod/search/wd/{q}.html",
-    pageStyle = "query_page"
+    pageStyle = "kanav_page"
 )
 
 
 val PORNBEST_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "pornbest_org",
-    titleMain = "Porn", titleAccent = "Best", baseUrl = "https://pornbest.org",
-    categories = listOf(ExtCategory("全部", "/")),
-    useWebViewExtract = true,
-    linkRegex = """pornbest\.org/([a-z0-9\-]{4,})/""",
-    detailPath = "/{id}/",
-    searchPath = "/?s={q}",
-    pageStyle = "query_page"
+    kind = ExtSiteKind.GENERIC_DIRECT, siteId = "pornbest_org",
+    titleMain = "Porn", titleAccent = "Best", baseUrl = "https://www.pornbest.org", mirrors = listOf("https://pornbest.org"),
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("热播", "/?sort=hits"),
+        ExtCategory("日本无码", "/c/23"),
+        ExtCategory("中文字幕", "/c/9"),
+        ExtCategory("欧美精品", "/c/25"),
+        ExtCategory("日韩无码", "/c/82"),
+        ExtCategory("AV明星", "/c/78"),
+        ExtCategory("无码专区", "/c/113"),
+        ExtCategory("动漫精品", "/c/87"),
+        ExtCategory("亚洲情色", "/c/134"),
+        ExtCategory("巨乳美乳", "/c/64"),
+        ExtCategory("SWAG", "/c/100"),
+        ExtCategory("AV解说", "/c/32")
+    ),
+    useWebViewExtract = false,
+    linkRegex = """pornbest\.org/(\d{4,})""",
+    detailPath = "/{id}",
+    searchPath = "/?q={q}",
+    pageStyle = "query_page",
+    detailWebView = true
 )
 
 val HPJAV_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "hpjav_com",
     titleMain = "HP", titleAccent = "JAV", baseUrl = "https://hpjav.com",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("分类", "/categories.php")),
+    categories = listOf(
+        ExtCategory("全部", "/index.php?sort=latest"),
+        ExtCategory("热门", "/popular.php"),
+        ExtCategory("剧集", "/episodes.php"),
+        ExtCategory("JVIP", "/category.php?slug=jvip"),
+        ExtCategory("Voyeur JP", "/category.php?slug=voyeur-jp")
+    ),
     useWebViewExtract = false,
     linkRegex = """video\.php\?slug=([a-z0-9\-]+)""",
     detailPath = "/video.php?slug={id}",
     searchPath = "/?s={q}",
-    pageStyle = "query_page"
+    pageStyle = "query_page",
+    detailWebView = true
 )
 
 val JAV777_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "jav777_xyz",
-    titleMain = "JAV", titleAccent = "777", baseUrl = "https://jav777.xyz",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("无修正", "/category/%e6%97%a0%e4%bf%ae%e6%ad%a3"), ExtCategory("字幕", "/category/%e5%ad%97%e5%b9%95%e3%81%82%e3%82%8a")),
+    titleMain = "JAV", titleAccent = "777", baseUrl = "https://www.jav777.xyz", mirrors = listOf("https://jav777.xyz"),
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("免费A片", "/category/%e6%97%a0%e4%bf%ae%e6%ad%a3"),
+        ExtCategory("字幕あり", "/category/%e5%ad%97%e5%b9%95%e3%81%82%e3%82%8a")
+    ),
     useWebViewExtract = false,
-    linkRegex = """jav777\.xyz/((?:%[0-9a-f]{2}|[a-z0-9\-]){8,})/""",
-    detailPath = "/{id}/",
+    // 详情为 /{slug}.html（旧正则要求尾斜杠导致 0 条）
+    linkRegex = """jav777\.xyz/([^/"]+\.html)""",
+    detailPath = "/{id}",
     searchPath = "/?s={q}",
-    pageStyle = "query_page"
+    pageStyle = "path_page"
 )
 
 val HELLOAVGIRLS_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "helloavgirls_com",
-    titleMain = "HelloAV", titleAccent = "Girls", baseUrl = "https://helloavgirls.com",
-    categories = listOf(ExtCategory("全部", "/")),
-    useWebViewExtract = true,
-    linkRegex = """helloavgirls\.com/([a-z0-9\-]{4,})/""",
-    detailPath = "/{id}/",
-    searchPath = "/?s={q}",
+    kind = ExtSiteKind.HELLOAV, siteId = "helloavgirls_com",
+    titleMain = "HelloAV", titleAccent = "Girls", baseUrl = "https://helloavgirls.com", mirrors = listOf("https://www.helloavgirls.com"),
+    // 原站标签分组（有/无码、胸部、字幕、性爱标签、女优名）；API /api/label 实测
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("有码", "/label/8"),
+        ExtCategory("无码", "/label/9"),
+        ExtCategory("中文字幕", "/label/17"),
+        ExtCategory("E罩杯", "/label/15"),
+        ExtCategory("SM", "/label/14"),
+        ExtCategory("大橋未久", "/label/5"),
+        ExtCategory("上原亞衣", "/label/6"),
+        ExtCategory("明日花", "/label/7"),
+        ExtCategory("北川瞳", "/label/18")
+    ),
+    useWebViewExtract = false,
+    linkRegex = "",
+    detailPath = "/av/{id}",
+    searchPath = "",
     pageStyle = "query_page"
 )
 
 val PORNA91_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "91porna_com",
     titleMain = "91", titleAccent = "Porna", baseUrl = "https://91porna.com",
-    categories = listOf(ExtCategory("全部", "/comic/index/av"), ExtCategory("首页", "/")),
+    categories = listOf(
+        ExtCategory("全部", "/comic/index/video?category=new_update"),
+        ExtCategory("热门排行榜", "/comic/index/video?category=now_month_hot"),
+        ExtCategory("国产原创", "/comic/index/video?category=original"),
+        ExtCategory("多P群交", "/comic/av/relvideo?model=1&type=theme&order=week"),
+        ExtCategory("无码解放", "/comic/av/relvideo?model=12&type=theme&order=week"),
+        ExtCategory("中文字幕", "/comic/av/relvideo?model=5&type=theme&order=week"),
+        ExtCategory("SM调教", "/comic/av/relvideo?model=7&type=theme&order=week"),
+        ExtCategory("熟女", "/comic/index/search?keyword=%E7%86%9F%E5%A5%B3"),
+        ExtCategory("成人动漫", "/comic/index/search?keyword=%E5%8A%A8%E6%BC%AB"),
+        ExtCategory("内射中出", "/comic/index/search?keyword=%E5%86%85%E5%B0%84"),
+        ExtCategory("会所按摩", "/comic/index/search?keyword=%E6%8C%89%E6%91%A9"),
+        ExtCategory("91探花", "/comic/index/search?keyword=%E6%8E%A2%E8%8A%B1"),
+        ExtCategory("三级片", "/comic/index/search?keyword=%E4%B8%89%E7%BA%A7%E7%89%87"),
+        ExtCategory("巨乳", "/comic/index/search?keyword=%E5%B7%A8%E4%B9%B3")
+    ),
     useWebViewExtract = false,
     linkRegex = """/comic/index/avdetail\?video_key=([A-Za-z0-9]+)""",
     detailPath = "/comic/index/avdetail?video_key={id}",
-    searchPath = "/search/?q={q}",
-    pageStyle = "query_page"
+    searchPath = "/comic/index/search?keyword={q}",
+    pageStyle = "query_page",
+    detailWebView = true
 )
 
 val DFJAV_CONFIG = ExtSiteConfig(
@@ -503,7 +643,40 @@ val DFJAV_CONFIG = ExtSiteConfig(
 val SOMEAV_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "someav_com",
     titleMain = "Some", titleAccent = "AV", baseUrl = "https://someav.com",
-    categories = listOf(ExtCategory("全部", "/cn"), ExtCategory("日本", "/cn/tag/日本")),
+    categories = listOf(
+        ExtCategory("全部", "/cn"),
+        ExtCategory("国产AV", "/cn/guochan"),
+        ExtCategory("日本AV", "/cn/riben"),
+        ExtCategory("欧美", "/cn/oumei"),
+        ExtCategory("动漫", "/cn/dongman"),
+        ExtCategory("无码", "/cn/wuma"),
+        ExtCategory("素人", "/cn/suren"),
+        ExtCategory("国产探花", "/cn/guochantanhua"),
+        ExtCategory("国产主播", "/cn/guochanzhubo"),
+        ExtCategory("吃瓜黑料", "/cn/chiguaheiliao"),
+        ExtCategory("国产自拍", "/cn/guochanzipai"),
+        ExtCategory("国产网红", "/cn/guochanwanghong"),
+        ExtCategory("国产户外", "/cn/guochanhuwai"),
+        ExtCategory("NTR绿帽", "/cn/ntr"),
+        ExtCategory("SM虐待", "/cn/sm"),
+        ExtCategory("麻豆传媒", "/cn/madouchuanmei"),
+        ExtCategory("糖心传媒", "/cn/tangxinchuanmei"),
+        ExtCategory("蜜桃传媒", "/cn/mitaochuanmei"),
+        ExtCategory("91传媒", "/cn/91chuanmei"),
+        ExtCategory("巨乳美乳", "/cn/jurumeiru"),
+        ExtCategory("人妻熟女", "/cn/renqishunv"),
+        ExtCategory("日本精品", "/cn/ribenjingpin"),
+        ExtCategory("日本有码", "/cn/ribenyouma"),
+        ExtCategory("中文字幕", "/cn/zhongwenzimu"),
+        ExtCategory("高清无码", "/cn/gaoqingwuma"),
+        ExtCategory("里番中字", "/cn/lifanzhongzi"),
+        ExtCategory("3D动漫", "/cn/3Ddongman"),
+        ExtCategory("FC2", "/cn/FC2"),
+        ExtCategory("HEYZO", "/cn/HEYZO"),
+        ExtCategory("东京热", "/cn/tokyohot"),
+        ExtCategory("一本道", "/cn/1pondo"),
+        ExtCategory("无码流出", "/cn/uncensored-leak")
+    ),
     useWebViewExtract = false,
     linkRegex = """/cn/video/(\d+)""",
     detailPath = "/cn/video/{id}",
@@ -514,34 +687,86 @@ val SOMEAV_CONFIG = ExtSiteConfig(
 val PORN87_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "porn87_tv",
     titleMain = "Porn", titleAccent = "87", baseUrl = "https://porn87.tv",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("高清日本AV", "/main/tag?name=高清日本AV")),
+    categories = listOf(
+        ExtCategory("全部", "/main/tag?lineup=create_time"),
+        ExtCategory("中港台", "/main/tag?name=%E4%B8%AD%E6%B8%AF%E5%8F%B0"),
+        ExtCategory("高清日本AV", "/main/tag?name=%E9%AB%98%E6%B8%85%E6%97%A5%E6%9C%ACAV"),
+        ExtCategory("教師", "/main/tag?name=%E6%95%99%E5%B8%AB"),
+        ExtCategory("人妻", "/main/tag?name=%E4%BA%BA%E5%A6%BB"),
+        ExtCategory("做愛", "/main/tag?name=%E5%81%9A%E6%84%9B"),
+        ExtCategory("口交", "/main/tag?name=%E5%8F%A3%E4%BA%A4"),
+        ExtCategory("肛交", "/main/tag?name=%E8%82%9B%E4%BA%A4"),
+        ExtCategory("足交", "/main/tag?name=%E8%B6%B3%E4%BA%A4"),
+        ExtCategory("中出", "/main/tag?name=%E4%B8%AD%E5%87%BA"),
+        ExtCategory("多P", "/main/tag?name=%E5%A4%9AP"),
+        ExtCategory("偷拍", "/main/tag?name=%E5%81%B7%E6%8B%8D"),
+        ExtCategory("白虎", "/main/tag?name=%E7%99%BD%E8%99%8E"),
+        ExtCategory("名人明星", "/main/tag?name=%E5%90%8D%E4%BA%BA%E6%98%8E%E6%98%9F"),
+        ExtCategory("辦公室", "/main/tag?name=%E8%BE%A6%E5%85%AC%E5%AE%A4"),
+        ExtCategory("制服", "/main/tag?name=%E5%88%B6%E6%9C%8D"),
+        ExtCategory("絲襪", "/main/tag?name=%E7%B5%B2%E8%A5%AA"),
+        ExtCategory("素人", "/main/tag?name=%E7%B4%A0%E4%BA%BA"),
+        ExtCategory("潮吹", "/main/tag?name=%E6%BD%AE%E5%90%B9"),
+        ExtCategory("自慰", "/main/tag?name=%E8%87%AA%E6%85%B0"),
+        ExtCategory("巨乳", "/main/tag?name=%E5%B7%A8%E4%B9%B3"),
+        ExtCategory("顏射口爆", "/main/tag?name=%E9%A1%8F%E5%B0%84%E5%8F%A3%E7%88%86"),
+        ExtCategory("凌辱虐待", "/main/tag?name=%E5%87%8C%E8%BE%B1%E8%99%90%E5%BE%85"),
+        ExtCategory("新馬泰", "/main/tag?name=%E6%96%B0%E9%A6%AC%E6%B3%B0"),
+        ExtCategory("日韓", "/main/tag?name=%E6%97%A5%E9%9F%93"),
+        ExtCategory("歐美", "/main/tag?name=%E6%AD%90%E7%BE%8E"),
+        ExtCategory("女優無碼片流出", "/main/tag?name=%E5%A5%B3%E5%84%AA%E7%84%A1%E7%A2%BC%E7%89%87%E6%B5%81%E5%87%BA"),
+        ExtCategory("無碼JAV", "/main/tag?name=%E7%84%A1%E7%A2%BCJAV"),
+        ExtCategory("戶外室外", "/main/tag?name=%E6%88%B6%E5%A4%96%E5%AE%A4%E5%A4%96"),
+        ExtCategory("美尻", "/main/tag?name=%E7%BE%8E%E5%B0%BB"),
+        ExtCategory("美腿", "/main/tag?name=%E7%BE%8E%E8%85%BF"),
+        ExtCategory("乳交", "/main/tag?name=%E4%B9%B3%E4%BA%A4"),
+        ExtCategory("可愛", "/main/tag?name=%E5%8F%AF%E6%84%9B")
+    ),
     useWebViewExtract = false,
     linkRegex = """/main/html\?id=(\d+)""",
     detailPath = "/main/html?id={id}",
-    searchPath = "/main/search?keyword={q}",
-    pageStyle = "query_page"
+    searchPath = "/main/search?name={q}",
+    pageStyle = "zero_page"
 )
 
 val PLAYAV_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "playav_tv",
     titleMain = "Play", titleAccent = "AV", baseUrl = "https://playav.tv",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("周热门", "/show/32/by/hits_week/")),
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("欧美", "/t/23/"),
+        ExtCategory("日本有码", "/t/21/"),
+        ExtCategory("日本无码", "/t/22/"),
+        ExtCategory("国产", "/t/20/"),
+        ExtCategory("动漫", "/t/24/"),
+        ExtCategory("热门视频", "/label/rank/by/hits_week/"),
+        ExtCategory("最新", "/label/new/")
+    ),
     useWebViewExtract = false,
     linkRegex = """/v/(\d+)/""",
     detailPath = "/v/{id}/sid/1/nid/1/",
-    searchPath = "/search/?q={q}",
-    pageStyle = "query_page"
+    searchPath = "/s/wd/{q}/",
+    pageStyle = "path_page"
 )
 
 val VJ69_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "69vj_com",
     titleMain = "69", titleAccent = "VJ", baseUrl = "https://69vj.com",
-    categories = listOf(ExtCategory("全部", "/"), ExtCategory("重口味", "/topic/重口味")),
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("凌辱调教", "/bdsm"),
+        ExtCategory("AV女优", "/topic/av%E5%A5%B3%E5%84%AA"),
+        ExtCategory("VR", "/topic/vr"),
+        ExtCategory("日本", "/topic/%E6%97%A5%E6%9C%AC"),
+        ExtCategory("无码JAV", "/topic/%E7%84%A1%E7%A2%BCjav"),
+        ExtCategory("调教", "/topic/%E8%AA%BF%E6%95%99"),
+        ExtCategory("按摩", "/topic/%E6%8C%89%E6%91%A9")
+    ),
     useWebViewExtract = false,
     linkRegex = """/video/(\d+-[^/]+\.html)""",
     detailPath = "/video/{id}",
     searchPath = "/search/?q={q}",
-    pageStyle = "query_page"
+    pageStyle = "path_page"
 )
 
 val AIRAV_CONFIG = ExtSiteConfig(
@@ -557,7 +782,7 @@ val AIRAV_CONFIG = ExtSiteConfig(
 
 val XMOREX_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "xmorex_com",
-    titleMain = "X", titleAccent = "MoreX", baseUrl = "https://cn.xmorex.com",
+    titleMain = "X", titleAccent = "MoreX", baseUrl = "https://cn.xmorex.com", mirrors = listOf("https://xmorex.com"),
     categories = listOf(ExtCategory("全部", "/")),
     useWebViewExtract = true,
     linkRegex = """xmorex\.com/([a-z0-9\-]{4,})/""",
@@ -568,7 +793,7 @@ val XMOREX_CONFIG = ExtSiteConfig(
 
 val JAVRATE_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "javrate_com",
-    titleMain = "Jav", titleAccent = "Rate", baseUrl = "https://javrate.com",
+    titleMain = "Jav", titleAccent = "Rate", baseUrl = "https://javrate.com", mirrors = listOf("https://www.javrate.com"),
     categories = listOf(ExtCategory("全部", "/")),
     useWebViewExtract = true,
     linkRegex = """javrate\.com/([a-z0-9\-]{4,})/""",
@@ -579,7 +804,7 @@ val JAVRATE_CONFIG = ExtSiteConfig(
 
 val MELONSTUBE_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "melonstube_com",
-    titleMain = "Melons", titleAccent = "Tube", baseUrl = "https://melonstube.com",
+    titleMain = "Melons", titleAccent = "Tube", baseUrl = "https://melonstube.com", mirrors = listOf("https://www.melonstube.com"),
     categories = listOf(ExtCategory("全部", "/zh"), ExtCategory("日本极端", "/zh/category/japanese-extreme")),
     useWebViewExtract = true,
     linkRegex = """/zh/([a-z0-9\-]{4,})/""",
@@ -594,7 +819,7 @@ private const val EXT_UA =
 
 private fun extListUrl(config: ExtSiteConfig, category: ExtCategory, keyword: String?, page: Int): String {
     val enc = keyword?.let { URLEncoder.encode(it, "UTF-8") }
-    return when (config.kind) {
+    val url = when (config.kind) {
         ExtSiteKind.APLOVESOON -> {
             val base = if (enc != null) "${config.baseUrl}/search/?q=$enc"
             else config.baseUrl + category.path
@@ -610,30 +835,81 @@ private fun extListUrl(config: ExtSiteConfig, category: ExtCategory, keyword: St
             else config.baseUrl + category.path
             if (page > 1) base + (if (base.contains("?")) "&" else "?") + "page=$page" else base
         }
+        ExtSiteKind.HELLOAV -> {
+            val label = category.path.removePrefix("/label/").takeIf { it != category.path }
+            val params = mutableListOf(
+                "limit=30", "offset=${30 * (page - 1)}",
+                "sort_by=id", "order_by=desc", "with_images=true"
+            )
+            if (label != null) params.add("labels=$label")
+            if (enc != null) params.add("word=$enc")
+            "${config.baseUrl}/api/content?" + params.joinToString("&")
+        }
         ExtSiteKind.GENERIC_DIRECT, ExtSiteKind.GENERIC_WEB -> {
             val base = if (enc != null) {
                 config.baseUrl + config.searchPath.replace("{q}", enc)
             } else config.baseUrl + category.path
             if (page <= 1) base else when (config.pageStyle) {
+                // MJV：/zh/{cat}_list/all/1.html、/zh/fc_search/all/{q}/1.html
+                "mjv_list" -> base.replace(Regex("""/\d+\.html$"""), "/$page.html")
+                // 无毛逼：{path}/page-{n}.html（?page= 无效）
+                "wmb_page" -> base.trimEnd('/') + "/page-$page.html"
+                // JavBus：{path}/page/{n}
+                "javbus_page" -> base.trimEnd('/') + "/page/$page"
+                // KanAV 苹果CMS：/index.php/vod/type/id/1.html -> .../id/1/page/2.html
+                "kanav_page" -> base.replace(Regex("""\.html$"""), "/page/$page.html")
                 "path_page" -> base.trimEnd('/') + "/page/$page/"
+                // KissJAV KVS：/latest-updates/2/
+                "kvs_page" -> base.trimEnd('/') + "/$page/"
+                // Porn87 分页 0 起：page=1 是第 2 页
+                "zero_page" -> base + (if (base.contains("?")) "&" else "?") + "page=${page - 1}"
                 "query_p" -> base + (if (base.contains("?")) "&" else "?") + "p=$page"
                 else -> base + (if (base.contains("?")) "&" else "?") + "page=$page"
             }
         }
     }
+    return applyMirror(config, url)
 }
 
 private fun extDetailUrl(config: ExtSiteConfig, rawId: String): String =
-    config.baseUrl + config.detailPath.replace("{id}", rawId)
+    applyMirror(config, config.baseUrl + config.detailPath.replace("{id}", rawId))
 
-private fun fetchHtml(url: String, referer: String? = null): String? = try {
+/** 手动选择的镜像域名（siteId -> baseUrl），列表/详情 URL 生成时替换主域名。 */
+object MirrorOverride {
+    val map = mutableMapOf<String, String>()
+}
+
+private fun applyMirror(config: ExtSiteConfig, url: String): String {
+    val mirror = MirrorOverride.map[config.siteId] ?: return url
+    return if (url.startsWith(config.baseUrl)) mirror + url.removePrefix(config.baseUrl) else url
+}
+
+private fun fetchHtmlRaw(url: String, referer: String? = null): String? = try {
     val builder = Request.Builder().url(url).header("User-Agent", EXT_UA)
     if (referer != null) builder.header("Referer", referer)
+    // MJV 详情页无此 cookie 只返回年龄门页（实测）
+    if (url.contains("mjv001.com")) {
+        builder.header("Cookie", "YES_Eighteen=IamOverEighteenYearsOld")
+    }
     getOkHttpClient().newCall(builder.build()).execute().use { resp ->
         if (resp.isSuccessful) resp.body?.string() else null
     }
 } catch (e: Exception) {
     null
+}
+
+/** 主站失败自动切换镜像域名重试（www/裸域/cn 互换）。 */
+private fun fetchHtml(url: String, referer: String? = null): String? {
+    fetchHtmlRaw(url, referer)?.let { return it }
+    val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
+    val altHosts = mutableListOf<String>()
+    if (host.startsWith("www.")) altHosts.add(host.removePrefix("www."))
+    else if (host.count { it == '.' } == 1) altHosts.add("www.$host")
+    if (host.startsWith("cn.")) altHosts.add(host.removePrefix("cn."))
+    for (alt in altHosts) {
+        fetchHtmlRaw(url.replaceFirst("://$host", "://$alt"), referer)?.let { return it }
+    }
+    return null
 }
 
 private fun formatDurationSeconds(sec: Long): String {
@@ -731,13 +1007,17 @@ private fun parseAplovesoonList(html: String, siteId: String): Pair<List<Video>,
 
 private data class MagnetItem(val name: String, val uri: String, val meta: String)
 
+private data class StreamSource(val name: String, val embedUrl: String)
+
 private data class ExtDetail(
     val title: String,
     val cover: String?,
     val stream: String?,
     val details: VideoDetails?,
     val infoText: String = "",
-    val magnets: List<MagnetItem> = emptyList()
+    val magnets: List<MagnetItem> = emptyList(),
+    val sources: List<StreamSource> = emptyList(),
+    val images: List<String> = emptyList()
 )
 
 private fun parseAplovesoonDetail(html: String, fallback: Video): ExtDetail {
@@ -820,7 +1100,9 @@ private fun parseHohojDetail(html: String, fallback: Video, baseUrl: String): Ex
 private val SKIP_SLUGS = setOf(
     "page", "category", "tag", "search", "login", "register", "contact",
     "about", "dmca", "privacy", "terms", "feed", "author",
-    "24-hours", "3-day", "7-day", "censored", "uncensored", "reducing-mosaic"
+    "24-hours", "3-day", "7-day", "censored", "uncensored", "reducing-mosaic",
+    "genre", "star", "actresses", "western", "doc", "driver-verify", "series",
+    "director", "studio", "label", "models", "model", "actress", "actors"
 )
 
 
@@ -870,6 +1152,33 @@ private fun resolveThumb(img: org.jsoup.nodes.Element?, baseUrl: String): String
     return null
 }
 
+
+/** HelloAVGirls 官方 API：/api/content（全站 1056 条）+ /api/content/count 总页数。 */
+private fun parseHelloAvList(url: String, config: ExtSiteConfig): Pair<List<Video>, Int>? {
+    val json = fetchHtml(url) ?: return null
+    val arr = runCatching { org.json.JSONArray(json) }.getOrNull() ?: return null
+    val videos = mutableListOf<Video>()
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val id = o.optInt("id")
+        if (id <= 0) continue
+        videos.add(
+            Video(
+                id = "${config.siteId}:$id",
+                title = o.optString("title").ifBlank { "视频 $id" },
+                duration = "",
+                thumbnailUrl = o.optString("cover").takeIf { it.isNotBlank() }
+            )
+        )
+    }
+    val countUrl = url.replace("/api/content?", "/api/content/count?")
+        .replace(Regex("""&?(limit|offset|sort_by|order_by|with_images)=[^&]*"""), "")
+    val total = fetchHtml(countUrl)?.let {
+        runCatching { JSONObject(it).optInt("total") }.getOrNull()
+    } ?: videos.size
+    return videos to maxOf(1, (total + 29) / 30)
+}
+
 private fun parseGenericList(html: String, config: ExtSiteConfig): Pair<List<Video>, Int> {
     val doc = Jsoup.parse(html, config.baseUrl)
     val regex = Regex(config.linkRegex, RegexOption.IGNORE_CASE)
@@ -888,7 +1197,10 @@ private fun parseGenericList(html: String, config: ExtSiteConfig): Pair<List<Vid
             node = node.parent(); hops++
             if (node == null) break
             // 祖先若含多个不同详情链接，说明已爬到导航/列表容器，停止取图取题
-            val distinct = node.select("a[href]").mapNotNull {
+            // 先廉价数锚点数再正则，避免大页面（JavChu 首页 140 条）O(n^2) 解析慢
+            val anchorsInNode = node.select("a[href]")
+            if (anchorsInNode.size > 6) break
+            val distinct = anchorsInNode.mapNotNull {
                 regex.find(it.absUrl("href").ifBlank { it.attr("href") })?.groupValues?.get(1)
             }.distinct()
             if (distinct.size > 1) break
@@ -901,7 +1213,37 @@ private fun parseGenericList(html: String, config: ExtSiteConfig): Pair<List<Vid
             title = a.text().trim().lines().map { it.trim() }
                 .firstOrNull { it.length >= 3 } ?: ""
         }
-        val thumb = resolveThumb(img, config.baseUrl)
+        // CosPuri 等站封面是 CSS background（div.scene-thumb style），不是 img
+        val bgThumb = if (resolveThumb(img, config.baseUrl) == null) {
+            var n: org.jsoup.nodes.Element? = a
+            var found: String? = null
+            var h = 0
+            while (n != null && h < 4 && found == null) {
+                val style = n.attr("style")
+                found = Regex("""url\(["']?([^"')]+)["']?\)""").find(style)
+                    ?.groupValues?.get(1)
+                    ?.takeIf { it.contains(".jpg") || it.contains(".png") || it.contains(".webp") }
+                n = n.parent(); h++
+            }
+            found?.let {
+                when {
+                    it.startsWith("//") -> "https:$it"
+                    it.startsWith("/") -> config.baseUrl.trimEnd('/') + it
+                    else -> it
+                }
+            }
+        } else null
+        val thumb = resolveThumb(img, config.baseUrl) ?: bgThumb
+        if (config.siteId == "cospuri_com" && isJunkTitle(title)) {
+            // 标题取卡片内模特名
+            var n: org.jsoup.nodes.Element? = a
+            var h = 0
+            while (n != null && h < 4 && isJunkTitle(title)) {
+                title = n.select(".model a[href*=/model/]")
+                    .joinToString(" & ") { it.text().trim() }
+                n = n.parent(); h++
+            }
+        }
         // 模特/女优型站点：标题垃圾时用 slug 人名
         if (isJunkTitle(title) && (config.siteId == "legsjapan_com" || config.siteId == "cospuri_com")) {
             title = rawId.replace("-", " ")
@@ -924,7 +1266,7 @@ private fun parseGenericList(html: String, config: ExtSiteConfig): Pair<List<Vid
             )
         )
     }
-    return videos.take(60) to parseMaxPage(html)
+    return videos.take(200) to parseMaxPage(html, config)
 }
 
 
@@ -939,6 +1281,22 @@ fun extDisplayCategories(config: ExtSiteConfig): List<ExtCategory> {
     return merged.distinctBy { it.path }
 }
 
+/** 列表内存缓存（5 分钟）：切站/翻页回来秒开，JavDock 等 WebView 站尤其明显。 */
+object ExtListCache {
+    private data class Entry(val at: Long, val videos: List<Video>, val maxPage: Int)
+    private val map = mutableMapOf<String, Entry>()
+    fun get(key: String): Pair<List<Video>, Int>? {
+        val e = map[key] ?: return null
+        if (System.currentTimeMillis() - e.at > 5 * 60_000) {
+            map.remove(key); return null
+        }
+        return e.videos to e.maxPage
+    }
+    fun put(key: String, videos: List<Video>, maxPage: Int) {
+        if (videos.isNotEmpty()) map[key] = Entry(System.currentTimeMillis(), videos, maxPage)
+    }
+}
+
 object ExtCategoryCache {
     private val map = mutableMapOf<String, List<ExtCategory>>()
     fun put(siteId: String, cats: List<ExtCategory>) {
@@ -951,6 +1309,25 @@ private fun extractNavCategories(html: String, config: ExtSiteConfig): List<ExtC
     val doc = Jsoup.parse(html, config.baseUrl)
     val out = mutableListOf<ExtCategory>()
     val seen = mutableSetOf<String>()
+    if (config.siteId == "wumaobi_com") {
+        // 原站视频标签 /search/{tag} 与系列 /series/{x}；涉及未成年暗示的标签不做入口
+        val blocked = listOf(
+            "幼", "童", "ロリ", "loli", "学生", "少女", "萝莉", "蘿莉",
+            "小柄", "制服", "美少女", "校生", "JD"
+        )
+        doc.select("a[href*=/search/], a[href*=/series/]").forEach { a ->
+            val name = a.text().trim().replace(Regex("""^[^\p{L}\p{N}]+"""), "")
+            val href = a.absUrl("href").ifBlank { a.attr("href") }
+            val path = href.removePrefix(config.baseUrl)
+            if (name.length !in 2..14 || blocked.any { name.contains(it, true) }) {
+                return@forEach
+            }
+            if (!path.startsWith("/search/") && !path.startsWith("/series/")) return@forEach
+            if (!seen.add(path)) return@forEach
+            out.add(ExtCategory(name, path))
+        }
+        return out.take(40)
+    }
     doc.select("nav a[href], header a[href], .menu a[href], .nav a[href], .categories a[href]")
         .forEach { a ->
             val name = a.text().trim()
@@ -971,12 +1348,48 @@ private fun extractNavCategories(html: String, config: ExtSiteConfig): List<ExtC
     return out.take(24)
 }
 
-private fun parseMaxPage(html: String): Int {
+private fun parseMaxPage(html: String, config: ExtSiteConfig? = null): Int {
     var max = Regex("""/page/(\d+)/|[?&](?:page|p)=(\d+)""").findAll(html)
         .mapNotNull { (it.groupValues[1].ifBlank { it.groupValues[2] }).toIntOrNull() }
         .maxOrNull() ?: 1
+    if (config?.siteId == "mjv001_com") {
+        // 分类/搜索分页：_list/all/{N}.html、_search/all/{q}/{N}.html；
+        // 首页聚合页无分页（导航里的 _list 链接会误报总页数），以 archive-title 区块数区分：
+        // 分类页只有 1 个 archive-title，首页有多个。
+        val sections = Regex("archive-title").findAll(html).count()
+        if (sections <= 2) {
+            Regex("""_(?:list|search)/all/(?:[^/"]+/)?(\d+)\.html""").findAll(html)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .maxOrNull()?.let { max = maxOf(max, it) }
+        }
+    }
+    Regex("""当前\s*\d+\s*/\s*(\d+)\s*页""").find(html)
+        ?.groupValues?.get(1)?.toIntOrNull()?.let { max = maxOf(max, it) }
     Regex("""(?:共|total)\s*(\d+)\s*(?:页|pages)""", RegexOption.IGNORE_CASE)
         .find(html)?.groupValues?.get(1)?.toIntOrNull()?.let { max = maxOf(max, it) }
+    // 无毛逼分页为 JS page_go(n)
+    Regex("""page_go\((\d+)\)""").findAll(html)
+        .mapNotNull { it.groupValues[1].toIntOrNull() }
+        .maxOrNull()?.let { max = maxOf(max, it) }
+    // KanAV /page/{n}.html、尾页链接
+    Regex("""/page/(\d+)\.html""").findAll(html)
+        .mapNotNull { it.groupValues[1].toIntOrNull() }
+        .maxOrNull()?.let { max = maxOf(max, it) }
+    if (config?.siteId == "hpjav_com") {
+        // 全站 53969 条、每页 30 条 => 1799 页；分类页按其 videos 总数算
+        val total = Regex("""([\d,]{4,})\s*videos""").find(html)
+            ?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+        max = maxOf(max, if (total != null) (total + 29) / 30 else 1799)
+    }
+    if (config?.siteId == "someav_com" && html.contains("page=")) {
+        // 分页只展示窗口页码，无总页数：允许翻遍全站
+        max = maxOf(max, 9999)
+    }
+    if (config?.siteId == "kissjav_li") {
+        // KVS 分页只展示到当前+8 页，无总页数：允许继续翻页（空页时自然停）
+        val hasPagination = html.contains("item-pagination")
+        if (hasPagination) max = maxOf(max, 9999)
+    }
     return max
 }
 
@@ -988,7 +1401,9 @@ private fun extractLinks(doc: org.jsoup.nodes.Document): List<MagnetItem> {
         val text = a.text().trim()
         val isMagnet = href.startsWith("magnet:")
         val isDownload = text.contains("download", true) || text.contains("下载") ||
-            text.contains("下載")
+            text.contains("下載") || text.equals("k2s", true) ||
+            text.contains("rapidgator", true) || href.contains("keep2share", true) ||
+            href.contains("rapidgator", true)
         if ((isMagnet || isDownload) && seen.add(href) && links.size < 50) {
             links.add(
                 MagnetItem(
@@ -1002,6 +1417,246 @@ private fun extractLinks(doc: org.jsoup.nodes.Document): List<MagnetItem> {
     return links
 }
 
+/**
+ * MJV 详情播放流：页面 mvarr['11_1'/'10_1'] 数组内为加密条目
+ * [id, enc, html, urlPrefix, urlSuffix, html]，原站 JS（content_mv_protect.js）
+ * 先 decrypto（按 chr(base+97) 切分、parseInt(base) 后 xor）得到 Base64，
+ * 再 AES-CBC/PKCS7 解密（key=argdeqweqweqwe、iv=hdddedg252，均在页面内），
+ * 最终 src = urlPrefix + 明文 + urlSuffix。部分地区/IP 页面不下发 mvarr，
+ * 此时返回 null，由跨源自动播放兜底。
+ */
+private fun parseMjvStream(html: String): String? = try {
+    fun jsVar(name: String): String? =
+        Regex("""$name\s*=\s*'?([^';]+)'?;""").find(html)?.groupValues?.get(1)?.trim()
+    val key = jsVar("argdeqweqweqwe") ?: return null
+    val iv = jsVar("hdddedg252") ?: return null
+    val base = jsVar("hcdeedg252")?.toIntOrNull() ?: return null
+    val xor = jsVar("hadeedg252")?.toIntOrNull() ?: return null
+    val sep = (base + 97).toChar().toString()
+    // 优先 720p（11_1，原站默认），其次 1080p（10_1）
+    val blocks = listOf("11_1", "10_1").mapNotNull { tag ->
+        Regex("""mvarr\[['"]$tag['"]]\s*=\s*(\[.*?]);""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1)
+    }
+    var result: String? = null
+    for (block in blocks) {
+        if (result != null) break
+        val entries = Regex(
+            """\[\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'"""
+        ).findAll(block)
+        for (e in entries) {
+            val enc = e.groupValues[2]
+            if (enc.isBlank()) continue
+            val b64 = enc.split(sep).mapNotNull { part ->
+                part.toIntOrNull(base)?.let { (it xor xor).toChar() }
+            }.joinToString("")
+            val plain = try {
+                val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+                cipher.init(
+                    javax.crypto.Cipher.DECRYPT_MODE,
+                    javax.crypto.spec.SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
+                    javax.crypto.spec.IvParameterSpec(iv.toByteArray(Charsets.UTF_8))
+                )
+                String(
+                    cipher.doFinal(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)),
+                    Charsets.UTF_8
+                )
+            } catch (ex: Exception) {
+                null
+            } ?: continue
+            val url = e.groupValues[3] + plain + e.groupValues[4]
+            if (url.startsWith("http") && (url.contains(".m3u8") || url.contains(".mp4"))) {
+                result = url
+                break
+            }
+        }
+    }
+    result
+} catch (e: Exception) {
+    null
+}
+
+/** Dean Edwards packer 解包（FileMoon/LuluStream 等 embed 页把 m3u8 藏在 packed JS 里）。 */
+private fun unpackPacker(html: String): String? {
+    return try {
+    val start = Regex("""eval\(function\(p,a,c,k,e,[rd]\)\{.*?\}\('""", RegexOption.DOT_MATCHES_ALL)
+        .find(html) ?: return null
+    var j = start.range.last + 1
+    val sb = StringBuilder()
+    while (j < html.length) {
+        val c = html[j]
+        if (c == '\\' && j + 1 < html.length) {
+            sb.append(html.substring(j, j + 2)); j += 2; continue
+        }
+        if (c == '\'') break
+        sb.append(c); j++
+    }
+    val packed = sb.toString().replace("\\'", "'").replace("\\\\", "\\")
+    val m = Regex("""^',(\d+),(\d+),'""").find(html.substring(j)) ?: return null
+    val radix = m.groupValues[1].toInt()
+    val count = m.groupValues[2].toInt()
+    val kwStart = j + m.value.length
+    val kwEnd = html.indexOf("'.split('|')", kwStart)
+    if (kwEnd < 0) return null
+    val keywords = html.substring(kwStart, kwEnd).split("|")
+    fun enc(n: Int): String {
+        val digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+        return if (n < radix) {
+            if (n < 36) digits[n].toString() else (n + 29).toChar().toString()
+        } else enc(n / radix) + enc(n % radix)
+    }
+    val dict = mutableMapOf<String, String>()
+    for (i in 0 until count) {
+        val w = keywords.getOrNull(i)
+        if (!w.isNullOrEmpty()) dict[enc(i)] = w
+    }
+        Regex("""\b\w+\b""").replace(packed) { dict[it.value] ?: it.value }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun findStreamIn(text: String): String? {
+    val t = text.replace("\\/", "/")
+    Regex("""https?://[^"'\\ ]+\.m3u8[^"'\\ ]*""").find(t)?.value?.let { return it }
+    // KissJAV 等 KVS 站：video_url 为 base64 的 get_file mp4 地址
+    Regex("""video_url(?:_hd)?\s*:\s*'([A-Za-z0-9+/=]{20,})'""").findAll(t)
+        .mapNotNull { m ->
+            runCatching {
+                String(android.util.Base64.decode(m.groupValues[1], android.util.Base64.DEFAULT))
+            }.getOrNull()
+        }
+        .firstOrNull { it.startsWith("http") && (it.contains(".mp4") || it.contains("get_file")) }
+        ?.let { return it }
+    return Regex("""https?://[^"'\\ ]+\.mp4[^"'\\ ]*""").findAll(t)
+        .map { it.value }
+        .firstOrNull {
+            !it.contains("preview", true) && !it.contains("9smv", true) &&
+                !it.contains("bigbuckbunny", true) && !it.contains("thumb", true) &&
+                !it.contains(".t.mp4", true) && !it.contains("320x240", true)
+        }
+}
+
+/**
+ * 解析 embed 页播放流：JavGuru searcho 网关（cfg+data-* token 反转拼真实地址，
+ * 302 到各源 embed）→ embed 页直链/packed 解包；Vidara 走 /api/stream。
+ * 返回 (stream, referer)。
+ */
+private fun resolveEmbedStream(embedUrl: String, referer: String): Pair<String, String>? {
+    var url = embedUrl
+    var html = fetchHtml(url, referer = referer) ?: return null
+    // JavGuru searcho 网关页
+    if (html.contains("window.cfg") && html.contains("activate_real_stream")) {
+        val cid = Regex("""cid:\s*'([^']+)'""").find(html)?.groupValues?.get(1)
+        val base = Regex("""base:\s*'([^']+)'""").find(html)?.groupValues?.get(1)
+        val rtype = Regex("""rtype:\s*'([^']+)'""").find(html)?.groupValues?.get(1)
+        val keys = Regex("""keys:\s*\[(.*?)]""").find(html)?.groupValues?.get(1)
+            ?.let { Regex("""'(data-[^']+)'""").findAll(it).map { k -> k.groupValues[1] }.toList() }
+        if (cid != null && base != null && rtype != null && !keys.isNullOrEmpty()) {
+            val div = Regex("""id="$cid"[^>]*>""").find(html)?.value ?: ""
+            val token = keys.joinToString("") { k ->
+                Regex("""$k="([^"]+)"""").find(div)?.groupValues?.get(1) ?: ""
+            }
+            if (token.isNotBlank()) {
+                url = base + "?" + rtype + "r=" + token.reversed()
+                html = fetchHtml(url, referer = embedUrl) ?: return null
+            }
+        }
+    }
+    findStreamIn(html)?.let { return it to url }
+    // Streamtape：#ideoolink 内 //streamtape.com/get_video?id=...&token=...
+    Regex("""(//streamtape\.com/get_video\?[^"< ]+)""").find(html)
+        ?.groupValues?.get(1)?.let { return "https:$it" to url }
+    unpackPacker(html)?.let { unpacked ->
+        findStreamIn(unpacked)?.let { return it to url }
+    }
+    // Vidara：POST /api/stream {filecode}
+    if (url.contains("vidara")) {
+        val filecode = Regex("""/e/([A-Za-z0-9]+)""").find(url)?.groupValues?.get(1)
+        if (filecode != null) {
+            try {
+                val body = """{"filecode":"$filecode","device":"mobile","codecs":[]}"""
+                    .toRequestBody("application/json".toMediaType())
+                val req = Request.Builder()
+                    .url("https://vidara.to/api/stream")
+                    .header("User-Agent", EXT_UA)
+                    .header("Referer", url)
+                    .post(body)
+                    .build()
+                getOkHttpClient().newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    val stream = Regex(""""streaming_url"\s*:\s*"([^"]+)"""")
+                        .find(text)?.groupValues?.get(1)?.replace("\\/", "/")
+                    if (!stream.isNullOrBlank()) return stream to url
+                }
+            } catch (e: Exception) { /* 换下一个源 */ }
+        }
+    }
+    // Cossora（CosplayTele 视频源）：videoURL 为 AES-256-CBC 加密的 m3u8
+    val cossoraEnc = Regex("""const videoURL = '([^']+)'""").find(html)?.groupValues?.get(1)
+    val cossoraKey = Regex("""decryptLink\(videoURL, '([^']+)'\)""")
+        .find(html)?.groupValues?.get(1)
+    if (cossoraEnc != null && cossoraKey != null && cossoraKey.length >= 32) {
+        try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(
+                    cossoraKey.toByteArray(Charsets.UTF_8), "AES"
+                ),
+                javax.crypto.spec.IvParameterSpec(
+                    cossoraKey.substring(0, 16).toByteArray(Charsets.UTF_8)
+                )
+            )
+            val plain = String(
+                cipher.doFinal(
+                    android.util.Base64.decode(cossoraEnc, android.util.Base64.DEFAULT)
+                ),
+                Charsets.UTF_8
+            )
+            findStreamIn(plain)?.let { return it to url }
+        } catch (e: Exception) { /* 继续其他解析 */ }
+    }
+    // iframe 一层跟随
+    val doc = Jsoup.parse(html, url)
+    val iframeSrc = doc.select("iframe[src]").map { it.absUrl("src") }
+        .firstOrNull {
+            it.isNotBlank() && !it.contains("ads", true) &&
+                !it.contains("googletagmanager", true) && it != "about:blank"
+        }
+    if (iframeSrc != null && iframeSrc != url) {
+        val inner = fetchHtml(iframeSrc, referer = url)
+        if (inner != null) {
+            findStreamIn(inner)?.let { return it to iframeSrc }
+            unpackPacker(inner)?.let { unpacked ->
+                findStreamIn(unpacked)?.let { return it to iframeSrc }
+            }
+        }
+    }
+    return null
+}
+
+/** JavGuru 全部 STREAM 源：按钮 data-localize token → var token={iframe_url:base64}。 */
+private fun parseGuruSources(html: String, doc: org.jsoup.nodes.Document): List<StreamSource> {
+    val out = mutableListOf<StreamSource>()
+    doc.select("a[data-localize]").forEach { a ->
+        val name = a.text().trim()
+        val token = a.attr("data-localize")
+        if (name.isBlank() || token.isBlank()) return@forEach
+        val b64 = Regex("""var $token = \{.*?"iframe_url":"([^"]+)"""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1) ?: return@forEach
+        val url = try {
+            String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+        } catch (e: Exception) {
+            null
+        } ?: return@forEach
+        if (url.startsWith("http") && out.none { it.embedUrl == url }) {
+            out.add(StreamSource(name, url))
+        }
+    }
+    return out
+}
+
 private fun parseGenericDetail(
     html: String, fallback: Video, config: ExtSiteConfig, detailUrl: String
 ): ExtDetail {
@@ -1010,13 +1665,27 @@ private fun parseGenericDetail(
         ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
             ?.takeIf { it.isNotBlank() } ?: fallback.title
     val cover = doc.selectFirst("meta[property=og:image]")?.attr("content")
-        ?.takeIf { it.isNotBlank() } ?: fallback.thumbnailUrl
-    fun findStream(text: String): String? =
-        Regex("""https?://[^"'\\ ]+\.m3u8[^"'\\ ]*""").find(text)?.value
-            ?: Regex("""https?://[^"'\\ ]+\.mp4[^"'\\ ]*""").findAll(text)
+        ?.takeIf { it.isNotBlank() }
+        ?: doc.selectFirst("#player-wrap img")?.absUrl("src")?.takeIf { it.isNotBlank() }
+        ?: Regex("""pic\s*:\s*['"](https?:[^'"]+)['"]""")
+            .find(html.replace("\\/", "/"))?.groupValues?.get(1)
+        ?: fallback.thumbnailUrl
+    fun findStream(text: String): String? {
+        // 部分站（如 RouVod DPlayer 配置）URL 为 https:\/\/ 转义形式
+        val t = text.replace("\\/", "/")
+        return Regex("""https?://[^"'\\ ]+\.m3u8[^"'\\ ]*""").find(t)?.value
+            ?: Regex("""https?://[^"'\\ ]+\.mp4[^"'\\ ]*""").findAll(t)
                 .map { it.value }
-                .firstOrNull { !it.contains("preview", true) && !it.contains("9smv", true) }
+                .firstOrNull {
+                    !it.contains("preview", true) && !it.contains("9smv", true) &&
+                        !it.contains("thumb", true) && !it.contains(".t.mp4", true) &&
+                        !it.contains("320x240", true) && !it.contains("/assets/", true)
+                }
+    }
     var stream = findStream(html)
+    if (stream == null && config.siteId == "mjv001_com") {
+        stream = parseMjvStream(html)
+    }
     if (stream == null) {
         val iframeSrc = doc.select("iframe[src]").map { it.absUrl("src") }
             .firstOrNull {
@@ -1028,9 +1697,44 @@ private fun parseGenericDetail(
             if (embedHtml != null) stream = findStream(embedHtml)
         }
     }
-    val genres = doc.select("a[href*=/category/],a[href*=/tag/],a[href*=/genre]")
+    val genres = doc.select(
+        "a[href*=/category/],a[href*=/tag/],a[href*=/genre]," +
+            ".posts-message a[href*=_category/]"
+    )
         .map { it.text().trim() }.filter { it.isNotBlank() && it.length <= 16 }
         .distinct().take(10)
+    val sources = when (config.siteId) {
+        "jav_guru" -> parseGuruSources(html, doc)
+        // Coser.TV 镜像：页面 JSON mirrors[{provider,embed}]
+        "coser_tv" -> Regex(
+            """"provider"\s*:\s*"([^"]+)"\s*,\s*"embed"\s*:\s*"([^"]+)""""
+        ).findAll(html).map {
+            StreamSource(it.groupValues[1], it.groupValues[2].replace("\\/", "/"))
+        }.distinctBy { it.embedUrl }.toList()
+        "cosplaytele_com", "dfjav_com", "69vj_com" -> doc.select("iframe[src]").map { it.absUrl("src") }
+            .filter {
+                it.startsWith("http") && !it.contains("ads", true) &&
+                    !it.contains("googletagmanager", true)
+            }
+            .distinct()
+            .mapIndexed { i, embed -> StreamSource("播放源${i + 1}", embed) }
+        else -> emptyList()
+    }
+    // 写真图集：正文图片（去缩略图尺寸后缀取原图，去重）
+    val images = if (config.siteId == "cosplaytele_com") {
+        val scope = doc.selectFirst(".entry-content") ?: doc.body()
+        scope.select("img").mapNotNull { img ->
+            val raw = listOf(
+                img.attr("data-src"), img.attr("data-lazy-src"),
+                img.absUrl("src"), img.attr("src")
+            ).firstOrNull { it.isNotBlank() && !it.startsWith("data:") }
+                ?: return@mapNotNull null
+            var u = if (raw.startsWith("//")) "https:$raw" else raw
+            if (!u.contains("/wp-content/uploads/")) return@mapNotNull null
+            u = u.replace(Regex("""-\d+x\d+(\.(?:jpg|jpeg|png|webp))"""), "$1")
+            u
+        }.distinct().take(120)
+    } else emptyList()
     return ExtDetail(
         title = title, cover = cover, stream = stream,
         details = VideoDetails(
@@ -1038,7 +1742,9 @@ private fun parseGenericDetail(
             performer = "", maker = "", genres = genres
         ),
         infoText = doc.selectFirst("meta[name=description]")?.attr("content") ?: "",
-        magnets = extractLinks(doc)
+        magnets = extractLinks(doc),
+        sources = sources,
+        images = images
     )
 }
 
@@ -1088,10 +1794,17 @@ private val JAVDB_DETAIL_JS = """
     else if(/\/actors\//.test(href)&&actresses.indexOf(text)<0) actresses.push(text);
   }
   var html=document.documentElement.innerHTML.replace(/\\\//g,'/');
+  var adRe=/(stripchat|tsyndicate|exoclick|trafficjunky|juicyads|adnxs|doubleclick|vast|preroll)/i;
   var streams=[],re=/https?:\/\/[^"'\\ ]+\.(m3u8|mp4)[^"'\\ ]*/g,mm;
-  while((mm=re.exec(html))!==null){ if(streams.indexOf(mm[0])<0) streams.push(mm[0]); if(streams.length>=5) break; }
+  while((mm=re.exec(html))!==null){ if(!adRe.test(mm[0])&&streams.indexOf(mm[0])<0) streams.push(mm[0]); if(streams.length>=5) break; }
   var vids=document.querySelectorAll('video');
-  for(var k=0;k<vids.length;k++){ var s=vids[k].src||(vids[k].querySelector('source')||{}).src; if(s&&streams.indexOf(s)<0) streams.push(s); }
+  for(var k=0;k<vids.length;k++){ var s=vids[k].currentSrc||vids[k].src||(vids[k].querySelector('source')||{}).src; if(s&&!adRe.test(s)&&streams.indexOf(s)<0) streams.push(s); }
+  try{ var res=performance.getEntriesByType('resource');
+    for(var r2=0;r2<res.length;r2++){ var ru=res[r2].name||'';
+      if(/\.(m3u8|mp4)(\?|$)/.test(ru)&&!adRe.test(ru)&&streams.indexOf(ru)<0) streams.push(ru); }
+  }catch(e){}
+  if(streams.length===0){ var pb=document.querySelector('.fluid_initial_play_button,.vjs-big-play-button,video');
+    if(pb){ try{pb.click();}catch(e){} } }
   var magnets=[],mseen={};
   var mlinks=document.querySelectorAll('a[href^="magnet:"]');
   for(var n=0;n<mlinks.length;n++){
@@ -1111,12 +1824,22 @@ private val JAVDB_DETAIL_JS = """
     magnets.push({name:name||uri.slice(0,60),uri:uri,meta:metaText});
     if(magnets.length>=50) break;
   }
+  var sources=[],sseen={};
+  var sels=document.querySelectorAll('a[href],button,[data-link],[data-src],[data-embed],[data-server]');
+  for(var s2=0;s2<sels.length;s2++){
+    var el=sels[s2],st=(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
+    var su=el.getAttribute('data-link')||el.getAttribute('data-src')||el.getAttribute('data-embed')||el.href||'';
+    if(!st||st.length>28||!/^(stream|server|播放源|线路|線路)/i.test(st)) continue;
+    if(!/^https?:\/\//.test(su)||sseen[su]) continue;
+    sseen[su]=1; sources.push({name:st,embed:su});
+    if(sources.length>=10) break;
+  }
   var bodyText=document.body?document.body.innerText:'';
   var dateM=bodyText.match(/(20\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
   return JSON.stringify({
     title:(h1?h1.innerText.trim():'')||meta('og:title')||document.title||'',
     cover:meta('og:image'),info:info,genres:genres.slice(0,12),
-    actresses:actresses.slice(0,8),streams:streams,magnets:magnets,
+    actresses:actresses.slice(0,8),streams:streams,magnets:magnets,sources:sources,
     releaseDate:dateM?dateM[0]:''
   });
 })()
@@ -1128,33 +1851,94 @@ private fun genericListJs(config: ExtSiteConfig): String {
 (function(){
   var seen={}, out=[];
   var re=new RegExp("$pattern","i");
+  var junk=['中字可播放','terms','privacy','support','pornstars','categories','popular scenes','真人视讯','item-collection-order','免费和高级用户','sod','2024','一本道','censored','uncensored','amateur','premium','login','sign up','home','首页','首頁','全部','更多','查看更多','热门','熱門','最新','排行榜','女优','女優','类别','類別','制作商','片商'];
+  function thumbOf(img,node){
+    var cands=[];
+    if(img){
+      cands.push(img.getAttribute('data-original'),img.getAttribute('data-src'),
+        img.getAttribute('data-lazy-src'),img.getAttribute('data-webp'),
+        (img.getAttribute('srcset')||'').split(',')[0].trim().split(' ')[0],
+        (img.getAttribute('data-srcset')||'').split(',')[0].trim().split(' ')[0],
+        img.src);
+    }
+    if(node){
+      var v=node.querySelector('video');
+      if(v) cands.push(v.getAttribute('poster'),v.getAttribute('data-src'));
+      var bg=node.querySelector('[style*="background-image"]');
+      if(bg){ var bm=(bg.getAttribute('style')||'').match(/url\(["']?([^"')]+)/); if(bm) cands.push(bm[1]); }
+    }
+    for(var i=0;i<cands.length;i++){
+      var u=(cands[i]||'').trim();
+      if(!u||u.indexOf('data:')===0) continue;
+      if(/logo|icon|avatar|no_image|placeholder|blank\.gif|sprite/.test(u)) continue;
+      if(u.indexOf('//')===0) u='https:'+u;
+      return u;
+    }
+    return '';
+  }
   var anchors=document.querySelectorAll('a[href]');
   for(var i=0;i<anchors.length;i++){
     var a=anchors[i];
     var m=(a.href||'').match(re);
     if(!m||seen[m[1]]) continue;
-    var img=a.querySelector('img');
-    var node=a, text='';
-    for(var d=0;d<4&&node;d++){ node=node.parentElement; if(node) text=node.innerText||''; if(text.length>10) break; }
-    if(!img&&node) img=node.querySelector('img');
-    var lines=text.split('\n').map(function(x){return x.trim();}).filter(function(x){return x.length>2;});
-    var title=(img&&img.alt)?img.alt:(lines.length?lines[0]:m[1]);
-    var junk=['中字可播放','terms','privacy','support','pornstars','categories','popular scenes','真人视讯','item-collection-order','免费和高级用户','sod','2024','一本道','censored','uncensored','amateur','premium'];
-    var lt=title.trim().toLowerCase();
-    if(junk.indexOf(lt)>=0||lt.indexOf('visit our other')===0||lt.indexOf('#')===0||lt.indexOf('censoreduncensored')>=0) continue;
-    var thumb=img?(img.getAttribute('data-original')||img.getAttribute('data-src')||img.getAttribute('data-lazy-src')||img.src||''):'';
-    if(!thumb||thumb.indexOf('data:')===0||/logo|icon|avatar|no_image|placeholder/.test(thumb)) continue;
+    // 爬到卡片容器：祖先内不同详情链接 >1 说明已到列表容器，停在上一层
+    var node=a, card=a;
+    for(var d=0;d<5&&node.parentElement;d++){
+      node=node.parentElement;
+      var links=node.querySelectorAll('a[href]'), ids={};
+      for(var q=0;q<links.length;q++){ var mm=(links[q].href||'').match(re); if(mm) ids[mm[1]]=1; }
+      if(Object.keys(ids).length>1) break;
+      card=node;
+    }
+    var img=card.querySelector('img')||a.querySelector('img');
+    var heading=card.querySelector('h1,h2,h3,h4,.title,.video-title');
+    var title=(a.getAttribute('title')||'').trim()||(img&&img.alt?img.alt.trim():'')
+      ||(heading?(heading.innerText||'').trim():'');
+    if(!title){
+      var lines=(card.innerText||'').split('\n').map(function(x){return x.trim();})
+        .filter(function(x){
+          return x.length>2&&!/^\d{1,2}:\d{2}(:\d{2})?$/.test(x)
+            &&!/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(x)
+            &&!/^[\d,.]+[KkMm万萬]?$/.test(x)&&!/^(HD|4K|720P|1080P|中字|字幕)$/i.test(x);
+        });
+      lines.sort(function(x,y){return y.length-x.length;});
+      title=lines.length?lines[0]:'';
+    }
+    title=title.replace(/\s+/g,' ').trim();
+    var lt=title.toLowerCase();
+    if(title.length<3||junk.indexOf(lt)>=0||lt.indexOf('visit our other')===0
+      ||lt.indexOf('#')===0||lt.indexOf('censoreduncensored')>=0) continue;
+    var thumb=thumbOf(img,card);
+    // 懒加载未出图时不再整条丢弃（Jable 等条数过少的主因）：
+    // 标题像真实条目就保留，封面用占位；无封面且标题短才视为导航垃圾
+    var codeLike=/[A-Za-z]{2,}-?\d{2,}/.test(title);
+    if(!thumb&&!codeLike&&title.length<10) continue;
     seen[m[1]]=1;
-    out.push({code:m[1],title:title,thumb:thumb,href:a.href});
-    if(out.length>=60) break;
+    var durM=(card.innerText||'').match(/\b\d{1,2}:\d{2}(:\d{2})?\b/);
+    out.push({code:m[1],title:title,thumb:thumb,href:a.href,duration:durM?durM[0]:''});
+    if(out.length>=120) break;
   }
   var maxPage=1;
-  var pageLinks=document.querySelectorAll('a[href*="page"]');
+  var pageLinks=document.querySelectorAll('a[href*="page"],.pagination a[href],nav a[href]');
   for(var j=0;j<pageLinks.length;j++){
-    var pm=(pageLinks[j].href||'').match(/page[=\/](\d+)/);
+    var href=pageLinks[j].href||'';
+    var pm=href.match(/page[=\/](\d+)/)||href.match(/\/(\d+)\/?(?:\?[^/]*)?$/);
     if(pm) maxPage=Math.max(maxPage,parseInt(pm[1],10));
   }
-  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||''});
+  // 原站导航分类（Jable 等 WebView 站运行时提取，供栏目 chips/其他页）
+  var cats=[], catSeen={};
+  var navLinks=document.querySelectorAll('a[href]');
+  for(var k=0;k<navLinks.length;k++){
+    var na=navLinks[k], nhref=na.href||'', nname=(na.innerText||'').replace(/\s+/g,' ').trim();
+    if(nname.length<2||nname.length>16||junk.indexOf(nname.toLowerCase())>=0) continue;
+    if(!/\/(categories|category|tag|genre|models|actresses|star|series|channel)\//.test(nhref)) continue;
+    var path=nhref.replace(/^https?:\/\/[^/]+/,'');
+    if(!path||catSeen[path]) continue;
+    catSeen[path]=1;
+    cats.push({name:nname,path:path});
+    if(cats.length>=40) break;
+  }
+  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||'',cats:cats});
 })()
 """.trimIndent()
 }
@@ -1276,9 +2060,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var searchKeyword by remember(config.siteId) { mutableStateOf<String?>(null) }
     var resolving by remember(config.siteId) { mutableStateOf(false) }
     var javdbDetail by remember(config.siteId) { mutableStateOf<Pair<Video, ExtDetail>?>(null) }
+    var gallery by remember(config.siteId) { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var loadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
 
     fun applyList(list: List<Video>, maxPage: Int) {
+        ExtListCache.put(
+            extListUrl(config, category, searchKeyword, page), list, maxPage
+        )
         videos = list
         // 总页数解析不到但本页条数充足时，允许继续翻页走完全部
         totalPages = if (maxPage <= page && list.size >= 12) page + 1
@@ -1287,9 +2075,15 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
         errorText = if (list.isEmpty()) "未获取到内容，可切换网页版浏览" else null
     }
 
-    fun loadList() {
+    fun loadList(force: Boolean = false) {
         loadJob?.cancel()
         val url = extListUrl(config, category, searchKeyword, page)
+        if (!force) {
+            ExtListCache.get(url)?.let { (cached, maxPage) ->
+                applyList(cached, maxPage)
+                return
+            }
+        }
         loadJob = scope.launch {
             isLoading = true
             errorText = null
@@ -1302,23 +2096,42 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 val deadline = startAt + 30_000
                 var result: JSONObject? = null
                 var best: JSONObject? = null
+                var stablePolls = 0
+                var lastCount = -1
+                var reloaded = false
                 while (System.currentTimeMillis() < deadline) {
-                    delay(900)
-                    // 年龄门/进入按钮自动点击 + 滚动触发懒加载
+                    delay(700)
+                    // 年龄门/进入按钮自动点击（MJV 年龄门是 input[type=submit]
+                    // value=同意(enter)，旧选择器 button,a 选不到）+ 分步滚动触发懒加载
                     wv.evalJsExt(
-                        "(function(){var bs=document.querySelectorAll('button,a');" +
-                        "for(var i=0;i<bs.length;i++){var t=(bs[i].innerText||'').trim();" +
-                        "if(/^(我已满18|已满18|进入|進入|同意|enter|i am over|yes)/i.test(t)){bs[i].click();break;}}" +
-                        "window.scrollTo(0,document.body.scrollHeight);return 'ok';})()"
+                        "(function(){var bs=document.querySelectorAll(" +
+                        "'input[type=submit],input[type=button],button,a');" +
+                        "for(var i=0;i<bs.length;i++){var t=((bs[i].innerText||bs[i].value||'')+'').trim();" +
+                        "if(t.length<=30&&/^(我已满18|已满18|进入网站|進入網站|进入|進入|同意|enter|i am over|yes|agree)/i.test(t)){bs[i].click();break;}}" +
+                        "window.scrollBy(0,window.innerHeight);return 'ok';})()"
                     )
                     val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config))) ?: continue
                     val items = json.optJSONArray("items")
                     val count = items?.length() ?: 0
                     if (count > (best?.optJSONArray("items")?.length() ?: 0)) best = json
                     val elapsed = System.currentTimeMillis() - startAt
-                    if (count >= 12 || (count >= 4 && elapsed > 12_000)) { result = json; break }
+                    // 条数稳定才接受：旧逻辑 count>=12 立即接受，Jable 等站
+                    // 懒加载未完成就截断，显示资源非常少
+                    if (count == lastCount && count > 0) stablePolls++ else stablePolls = 0
+                    lastCount = count
+                    val accept = when {
+                        count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
+                        count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
+                        count >= 4 && stablePolls >= 2 && elapsed > 12_000 -> true
+                        else -> false
+                    }
+                    if (accept) { result = best ?: json; break }
                     if (json.optString("title").contains("moment", ignoreCase = true)) {
                         statusText = "正在通过站点验证，请稍候…"
+                        if (!reloaded && elapsed > 15_000 && count == 0) {
+                            reloaded = true
+                            wv.loadUrl(url)
+                        }
                     } else if (elapsed > 15_000) {
                         statusText = "加载较慢，可继续等待或打开网页版"
                     }
@@ -1345,14 +2158,26 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         Video(
                             id = "${config.siteId}:$code",
                             title = o.optString("title").ifBlank { code },
-                            duration = "",
+                            duration = o.optString("duration"),
                             thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() }
                         )
                     )
                 }
+                // 原站导航分类缓存（WebView 站）
+                result.optJSONArray("cats")?.let { arr ->
+                    val cats = (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val name = o.optString("name"); val path = o.optString("path")
+                        if (name.isBlank() || path.isBlank()) null else ExtCategory(name, path)
+                    }
+                    if (cats.isNotEmpty()) ExtCategoryCache.put(config.siteId, cats)
+                }
                 applyList(list, result.optInt("maxPage", 1))
             } else {
                 val parsed = withContext(Dispatchers.IO) {
+                    if (config.kind == ExtSiteKind.HELLOAV) {
+                        return@withContext parseHelloAvList(url, config)
+                    }
                     val html = fetchHtml(url) ?: return@withContext null
                     ExtCategoryCache.put(config.siteId, extractNavCategories(html, config))
                     when (config.kind) {
@@ -1403,6 +2228,131 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
         return true
     }
 
+    /** 点选播放源：解析该源 embed 流，失败自动依次换下一个源，最后跨源兜底。 */
+    fun playSource(video: Video, detail: ExtDetail, startIndex: Int) {
+        if (resolving) return
+        val rawId = video.id.removePrefix("${config.siteId}:")
+        val detailUrl = if (config.kind == ExtSiteKind.JAVDB) {
+            "${config.baseUrl}/v/$rawId"
+        } else extDetailUrl(config, rawId)
+        scope.launch {
+            resolving = true
+            val order = (startIndex until detail.sources.size) +
+                (0 until startIndex.coerceAtMost(detail.sources.size))
+            var played = false
+            for (idx in order) {
+                val source = detail.sources[idx]
+                Toast.makeText(context, "正在解析 ${source.name}…", Toast.LENGTH_SHORT).show()
+                val found = withContext(Dispatchers.IO) {
+                    resolveEmbedStream(source.embedUrl, detailUrl)
+                }
+                if (found != null) {
+                    resolving = false
+                    javdbDetail = null
+                    openPlayer(video, detail.copy(stream = found.first), found.second)
+                    played = true
+                    break
+                }
+            }
+            if (!played) {
+                resolving = false
+                Toast.makeText(
+                    context, "全部播放源解析失败，尝试跨源自动播放…", Toast.LENGTH_LONG
+                ).show()
+                if (!tryCrossPlay(video, detail)) {
+                    Toast.makeText(
+                        context, "跨源也未命中，可用下载链接或网页版打开", Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    javdbDetail = null
+                }
+            }
+        }
+    }
+
+    suspend fun openWebDetail(video: Video, rawId: String) {
+                val wv = webView
+                val detailUrl = if (config.kind == ExtSiteKind.JAVDB) "${config.baseUrl}/v/$rawId" else extDetailUrl(config, rawId)
+                if (wv == null) { resolving = false; return }
+                wv.loadUrl(detailUrl)
+                val startedAt = System.currentTimeMillis()
+                val deadline = startedAt + 30_000
+                var json: JSONObject? = null
+                while (System.currentTimeMillis() < deadline) {
+                    delay(900)
+                    val j = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
+                    if (j != null && j.optString("title").isNotBlank() &&
+                        !j.optString("title").contains("moment", ignoreCase = true)
+                    ) {
+                        json = j
+                        val hasStream = (j.optJSONArray("streams")?.length() ?: 0) > 0
+                        val hasSources = (j.optJSONArray("sources")?.length() ?: 0) > 0
+                        val hasMagnets = (j.optJSONArray("magnets")?.length() ?: 0) > 0
+                        // 等正片流出现（跳过广告预-roll），最多等 15 秒
+                        if (hasStream || hasSources || hasMagnets ||
+                            System.currentTimeMillis() - startedAt > 15_000
+                        ) break
+                    }
+                }
+                resolving = false
+                if (json == null) {
+                    Toast.makeText(context, "详情加载失败，已为你打开网页版", Toast.LENGTH_LONG).show()
+                    webFallbackUrl = detailUrl
+                    showWebFallback = true
+                    return
+                }
+                val streams = json.optJSONArray("streams")
+                val stream = if (streams != null && streams.length() > 0) {
+                    streams.optString(0).takeIf { it.isNotBlank() }
+                } else null
+                val genres = json.optJSONArray("genres")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                } ?: emptyList()
+                val actresses = json.optJSONArray("actresses")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                } ?: emptyList()
+                val detail = ExtDetail(
+                    title = json.optString("title").ifBlank { video.title },
+                    cover = json.optString("cover").takeIf { it.isNotBlank() } ?: video.thumbnailUrl,
+                    stream = stream,
+                    details = VideoDetails(
+                        code = "", releaseDate = json.optString("releaseDate"),
+                        duration = "", performer = actresses.joinToString("、"),
+                        maker = "", genres = genres
+                    ),
+                    infoText = json.optString("info"),
+                    sources = json.optJSONArray("sources")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val name = o.optString("name")
+                            val embed = o.optString("embed")
+                            if (name.isBlank() || !embed.startsWith("http")) null
+                            else StreamSource(name, embed)
+                        }
+                    } ?: emptyList(),
+                    magnets = json.optJSONArray("magnets")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val uri = o.optString("uri")
+                            if (!uri.startsWith("magnet:")) null
+                            else MagnetItem(
+                                name = o.optString("name").ifBlank { uri.take(60) },
+                                uri = uri,
+                                meta = o.optString("meta")
+                            )
+                        }
+                    } ?: emptyList()
+                )
+                if (detail.sources.isNotEmpty()) {
+                    javdbDetail = video to detail
+                } else if (stream.isNullOrBlank()) {
+                    // 无在线播放流：先自动跨源播放，未命中再原生信息展示
+                    if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
+                } else {
+                    openPlayer(video, detail, detailUrl)
+                }
+    }
+
     fun openDetail(video: Video) {
         if (resolving) return
         val rawId = video.id.removePrefix("${config.siteId}:")
@@ -1438,10 +2388,34 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         openPlayer(video, detail!!, detailUrl)
                     }
                 }
-                ExtSiteKind.GENERIC_DIRECT -> {
-                    val detailUrl = extDetailUrl(config, rawId)
+                ExtSiteKind.HELLOAV -> {
+                    val detailUrl = "${config.baseUrl}/av/$rawId"
                     val detail = withContext(Dispatchers.IO) {
-                        fetchHtml(detailUrl)?.let { parseGenericDetail(it, video, config, detailUrl) }
+                        fetchHtml("${config.baseUrl}/api/content/$rawId")?.let { json ->
+                            runCatching {
+                                val o = JSONObject(json)
+                                val base = o.optString("base_link")
+                                val opts = runCatching {
+                                    org.json.JSONArray(o.optString("video_options"))
+                                }.getOrNull()
+                                val opt = opts?.optString(0)?.replace("\\/", "/")
+                                    ?.trimStart('/')
+                                val stream = if (base.isNotBlank() && !opt.isNullOrBlank()) {
+                                    base.trimEnd('/') + "/" + opt
+                                } else null
+                                ExtDetail(
+                                    title = o.optString("title").ifBlank { video.title },
+                                    cover = o.optString("cover").takeIf { it.isNotBlank() }
+                                        ?: video.thumbnailUrl,
+                                    stream = stream,
+                                    details = VideoDetails(
+                                        code = "", releaseDate = "", duration = "",
+                                        performer = "", maker = "", genres = emptyList()
+                                    ),
+                                    infoText = o.optString("text")
+                                )
+                            }.getOrNull()
+                        }
                     }
                     resolving = false
                     when {
@@ -1453,67 +2427,26 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         else -> if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
                     }
                 }
-                ExtSiteKind.GENERIC_WEB, ExtSiteKind.JAVDB -> {
-                    val wv = webView
-                    val detailUrl = if (config.kind == ExtSiteKind.JAVDB) "${config.baseUrl}/v/$rawId" else extDetailUrl(config, rawId)
-                    if (wv == null) { resolving = false; return@launch }
-                    wv.loadUrl(detailUrl)
-                    val deadline = System.currentTimeMillis() + 30_000
-                    var json: JSONObject? = null
-                    while (System.currentTimeMillis() < deadline) {
-                        delay(900)
-                        val j = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
-                        if (j != null && j.optString("title").isNotBlank() &&
-                            !j.optString("title").contains("moment", ignoreCase = true)
-                        ) { json = j; break }
+                ExtSiteKind.GENERIC_DIRECT -> if (config.detailWebView) {
+                    openWebDetail(video, rawId)
+                } else {
+                    val detailUrl = extDetailUrl(config, rawId)
+                    val detail = withContext(Dispatchers.IO) {
+                        fetchHtml(detailUrl)?.let { parseGenericDetail(it, video, config, detailUrl) }
                     }
                     resolving = false
-                    if (json == null) {
-                        Toast.makeText(context, "详情加载失败，已为你打开网页版", Toast.LENGTH_LONG).show()
-                        webFallbackUrl = detailUrl
-                        showWebFallback = true
-                        return@launch
-                    }
-                    val streams = json.optJSONArray("streams")
-                    val stream = if (streams != null && streams.length() > 0) {
-                        streams.optString(0).takeIf { it.isNotBlank() }
-                    } else null
-                    val genres = json.optJSONArray("genres")?.let { arr ->
-                        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
-                    } ?: emptyList()
-                    val actresses = json.optJSONArray("actresses")?.let { arr ->
-                        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
-                    } ?: emptyList()
-                    val detail = ExtDetail(
-                        title = json.optString("title").ifBlank { video.title },
-                        cover = json.optString("cover").takeIf { it.isNotBlank() } ?: video.thumbnailUrl,
-                        stream = stream,
-                        details = VideoDetails(
-                            code = "", releaseDate = json.optString("releaseDate"),
-                            duration = "", performer = actresses.joinToString("、"),
-                            maker = "", genres = genres
-                        ),
-                        infoText = json.optString("info"),
-                        magnets = json.optJSONArray("magnets")?.let { arr ->
-                            (0 until arr.length()).mapNotNull { i ->
-                                val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                                val uri = o.optString("uri")
-                                if (!uri.startsWith("magnet:")) null
-                                else MagnetItem(
-                                    name = o.optString("name").ifBlank { uri.take(60) },
-                                    uri = uri,
-                                    meta = o.optString("meta")
-                                )
-                            }
-                        } ?: emptyList()
-                    )
-                    if (stream.isNullOrBlank()) {
-                        // 无在线播放流：先自动跨源播放，未命中再原生信息展示
-                        if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
-                    } else {
-                        openPlayer(video, detail, detailUrl)
+                    when {
+                        detail == null -> {
+                            Toast.makeText(context, "详情加载失败，已为你打开网页版", Toast.LENGTH_LONG).show()
+                            webFallbackUrl = detailUrl; showWebFallback = true
+                        }
+                        detail.sources.isNotEmpty() || detail.images.size > 1 ->
+                            javdbDetail = video to detail
+                        !detail.stream.isNullOrBlank() -> openPlayer(video, detail, detailUrl)
+                        else -> if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
                     }
                 }
+                ExtSiteKind.GENERIC_WEB, ExtSiteKind.JAVDB -> openWebDetail(video, rawId)
             }
         }
     }
@@ -1601,12 +2534,29 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 override fun shouldInterceptRequest(
                                     view: WebView?,
                                     request: WebResourceRequest?
-                                ): WebResourceResponse? = super.shouldInterceptRequest(view, request)
+                                ): WebResourceResponse? {
+                                    // 隐藏提取 WebView 只需 DOM：拦图片/字体/媒体/广告提速
+                                    val u = request?.url?.toString()?.lowercase() ?: ""
+                                    val block = listOf(
+                                        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
+                                        ".mp4", ".m3u8", ".woff", ".woff2", ".ttf",
+                                        "googlesyndication", "doubleclick", "popads",
+                                        "exoclick", "juicyads", "trafficjunky", "adnxs"
+                                    ).any { u.contains(it) }
+                                    return if (block) {
+                                        WebResourceResponse(
+                                            "text/plain", "utf-8",
+                                            java.io.ByteArrayInputStream(ByteArray(0))
+                                        )
+                                    } else super.shouldInterceptRequest(view, request)
+                                }
                             }
                             webView = this
                         }
                     },
-                    modifier = Modifier.size(1.dp).alpha(0.01f).align(Alignment.TopStart)
+                    // 尺寸太小 Cloudflare 验证易失败（SupJav/Jable），给真实视口藏在内容下
+                    modifier = Modifier.size(width = 360.dp, height = 640.dp)
+                        .alpha(0.01f).align(Alignment.TopStart)
                 )
             }
 
@@ -1672,6 +2622,34 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     }
                 }
 
+                if (config.mirrors.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        GlassChip(
+                            text = "镜像：主站",
+                            selected = MirrorOverride.map[config.siteId] == null,
+                            onClick = {
+                                MirrorOverride.map.remove(config.siteId)
+                                page = 1; loadList(force = true)
+                            }
+                        )
+                        config.mirrors.forEach { mirror ->
+                            GlassChip(
+                                text = "镜像：" + mirror.removePrefix("https://"),
+                                selected = MirrorOverride.map[config.siteId] == mirror,
+                                onClick = {
+                                    MirrorOverride.map[config.siteId] = mirror
+                                    page = 1; loadList(force = true)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 if (config.loginUrl.isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
@@ -1734,7 +2712,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        GlassChip(text = "重试", onClick = { loadList() })
+                                        GlassChip(text = "重试", onClick = { loadList(force = true) })
                                         GlassChip(
                                             text = "打开网页版", selected = true,
                                             onClick = {
@@ -1923,6 +2901,71 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (detail.sources.isNotEmpty()) {
+                            Text(
+                                text = "选择播放器（${detail.sources.size} 个源）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                detail.sources.forEachIndexed { idx, source ->
+                                    GlassChip(
+                                        text = source.name,
+                                        selected = idx == 0,
+                                        onClick = { playSource(video, detail, idx) }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "点选后原生播放，解析失败自动换下一个源",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (detail.images.size > 1) {
+                            Text(
+                                text = "写真图集（${detail.images.size} 张）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            detail.images.chunked(3).forEach { rowImages ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowImages.forEach { imgUrl ->
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(LocalContext.current)
+                                                .data(imgUrl)
+                                                .setHeader("Referer", config.baseUrl + "/")
+                                                .setHeader("User-Agent", EXT_UA)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = detail.title,
+                                            modifier = Modifier.weight(1f)
+                                                .aspectRatio(3f / 4f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    gallery = detail.images to
+                                                        detail.images.indexOf(imgUrl)
+                                                },
+                                            contentScale = ContentScale.Crop,
+                                            placeholder = ColorPainter(
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            ),
+                                            error = ColorPainter(
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            )
+                                        )
+                                    }
+                                    repeat(3 - rowImages.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
                         val clipboard = LocalClipboardManager.current
                         Text(
                             text = "磁力/下载链接（${detail.magnets.size}）",
@@ -2011,6 +3054,70 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             )
                             GlassChip(text = "关闭", onClick = { javdbDetail = null })
                         }
+                    }
+                }
+            }
+            gallery?.let { (images, startIndex) ->
+                val pagerState = rememberPagerState(
+                    initialPage = startIndex.coerceIn(0, images.lastIndex),
+                    pageCount = { images.size }
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.94f))
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize()
+                    ) { pageIndex ->
+                        var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
+                        var offsetX by remember(pageIndex) { mutableFloatStateOf(0f) }
+                        var offsetY by remember(pageIndex) { mutableFloatStateOf(0f) }
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(images[pageIndex])
+                                .setHeader("Referer", config.baseUrl + "/")
+                                .setHeader("User-Agent", EXT_UA)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "写真 ${pageIndex + 1}",
+                            modifier = Modifier.fillMaxSize()
+                                .pointerInput(pageIndex) {
+                                    detectTransformGestures {
+                                            _, pan, zoom, _ ->
+                                        scale = (scale * zoom).coerceIn(1f, 5f)
+                                        if (scale > 1f) {
+                                            offsetX += pan.x
+                                            offsetY += pan.y
+                                        } else {
+                                            offsetX = 0f; offsetY = 0f
+                                        }
+                                    }
+                                }
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offsetX
+                                    translationY = offsetY
+                                },
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${images.size}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        GlassChip(text = "关闭", selected = true, onClick = { gallery = null })
                     }
                 }
             }
