@@ -64,7 +64,9 @@ enum ExtAPI {
     }
 
     static func applyMirror(_ config: ExtSiteConfig, _ url: String) -> String {
-        guard let mirror = mirrorOverride[config.siteId], url.hasPrefix(config.baseUrl) else {
+        // 手动镜像优先，其次线路发现持久化的最优线路。
+        guard let mirror = mirrorOverride[config.siteId] ?? LineDiscovery.preferred(for: config),
+              mirror != config.baseUrl, url.hasPrefix(config.baseUrl) else {
             return url
         }
         return mirror + String(url.dropFirst(config.baseUrl.count))

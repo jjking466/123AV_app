@@ -410,3 +410,52 @@ enum NetDiag {
         return false
     }
 }
+
+/// 线路发现（借鉴 AvPlay 的 WebViewLineDiscovery 策略，不复制其代码）：
+/// 每站候选线路 = 主域 + 已知镜像 + www/裸域变体，并发只取响应头探测，
+/// 选最快可达线路持久化；抓取失败时重新发现并换线重试。
+enum LineDiscovery {
+    static func candidates(for config: ExtSiteConfig) -> [String] {
+        var list = [config.baseUrl] + config.mirrors
+        for base in list {
+            guard let host = URL(string: base)?.host else { continue }
+            if host.hasPrefix("www.") {
+                list.append(base.replacingOccurrences(of: "://\(host)", with: "://\(String(host.dropFirst(4)))"))
+            } else if host.filter({ $0 == "." }).count == 1 {
+                list.append(base.replacingOccurrences(of: "://\(host)", with: "://www.\(host)"))
+            }
+        }
+        var seen = Set<String>()
+        return list.filter { seen.insert($0).inserted }
+    }
+
+    static func preferred(for config: ExtSiteConfig) -> String? {
+        UserDefaults.standard.string(forKey: "line.\(config.siteId)")
+    }
+
+    /// 并发探测全部候选线路，返回最快可达者并持久化。
+    static func discover(for config: ExtSiteConfig) async -> String? {
+        let cands = candidates(for: config)
+        guard cands.count > 1 else { return cands.first }
+        let best = await withTaskGroup(of: (String, Int)?.self) { group in
+            for cand in cands {
+                group.addTask {
+                    let r = await NetSession.probe(cand)
+                    return r.status != nil ? (cand, r.ms) : nil
+                }
+            }
+            var winner: (String, Int)?
+            for await result in group {
+                if let result, winner == nil || result.1 < winner!.1 { winner = result }
+            }
+            return winner
+        }
+        if let best {
+            UserDefaults.standard.set(best.0, forKey: "line.\(config.siteId)")
+            AppLog.info("Line", "\(config.displayName) 线路发现选 \(best.0) \(best.1)ms（候选\(cands.count)条）")
+            return best.0
+        }
+        AppLog.warn("Line", "\(config.displayName) 全部\(cands.count)条线路不可达")
+        return nil
+    }
+}
