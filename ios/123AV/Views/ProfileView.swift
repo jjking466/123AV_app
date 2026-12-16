@@ -205,13 +205,18 @@ struct ProfileView: View {
         guard !isTesting else { return }
         isTesting = true
         defer { isTesting = false }
-        for site in SiteCatalog.all {
-            let start = Date()
-            let url = site.kind == .main123
-                ? "https://123av.com/cn" : site.baseUrl + "/"
-            let ok = await ExtAPI.fetchRaw(url) != nil
-            latencyResults[site.siteId] = ok
-                ? Int(Date().timeIntervalSince(start) * 1000) : -1
+        // 并发探测：5 秒超时，任意 HTTP 响应（含 CF 403）算连通，与安卓检测一致
+        await withTaskGroup(of: (String, Int).self) { group in
+            for site in SiteCatalog.all {
+                group.addTask {
+                    let url = site.kind == .main123
+                        ? "https://123av.com/cn" : site.baseUrl + "/"
+                    return (site.siteId, await ExtAPI.probe(url) ?? -1)
+                }
+            }
+            for await (siteId, ms) in group {
+                latencyResults[siteId] = ms
+            }
         }
     }
 
@@ -222,7 +227,7 @@ struct ProfileView: View {
             HStack {
                 Text("版本")
                 Spacer()
-                Text("1.1.4")
+                Text("1.1.5")
                     .foregroundColor(.secondary)
             }
             HStack {

@@ -11,6 +11,9 @@ enum ExtAPI {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 30
+        config.httpMaximumConnectionsPerHost = 6
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
         return URLSession(configuration: config)
     }()
 
@@ -62,11 +65,42 @@ enum ExtAPI {
         return mirror + String(url.dropFirst(config.baseUrl.count))
     }
 
+    /// 非 UTF-8 页面（GBK/Shift-JIS 等）兜底解码，避免整页判失败。
+    static func decodeHTML(_ data: Data) -> String? {
+        if let s = String(data: data, encoding: .utf8), !s.isEmpty { return s }
+        for enc in [String.Encoding.shiftJIS, .isoLatin1] {
+            if let s = String(data: data, encoding: enc), !s.isEmpty { return s }
+        }
+        return nil
+    }
+
+    /// 可用性探测：5 秒超时，任意 HTTP 响应（含 403 验证页）算连通，返回耗时毫秒。
+    static func probe(_ urlString: String) async -> Int? {
+        guard let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        let start = Date()
+        guard let (_, response) = try? await session.data(for: request),
+              response is HTTPURLResponse else { return nil }
+        return Int(Date().timeIntervalSince(start) * 1000)
+    }
+
     static func fetchRaw(_ urlString: String, referer: String? = nil) async -> String? {
+        for attempt in 0..<2 {
+            if let html = await fetchRawOnce(urlString, referer: referer) { return html }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+        }
+        return nil
+    }
+
+    private static func fetchRawOnce(_ urlString: String, referer: String? = nil) async -> String? {
         let encoded = urlString.replacingOccurrences(of: " ", with: "%20")
         guard let url = URL(string: encoded) else { return nil }
         var request = URLRequest(url: url)
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                         forHTTPHeaderField: "Accept")
         // MJV 无中文 Accept-Language 时服务端不下发 mvarr 播放源数据（实测）
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         if let referer = referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
@@ -74,8 +108,8 @@ enum ExtAPI {
             request.setValue("YES_Eighteen=IamOverEighteenYearsOld", forHTTPHeaderField: "Cookie")
         }
         guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8), !html.isEmpty
+              let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode),
+              let html = decodeHTML(data)
         else { return nil }
         return html
     }
@@ -110,7 +144,7 @@ enum ExtAPI {
         guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
         else { return nil }
-        return String(data: data, encoding: .utf8)
+        return decodeHTML(data)
     }
 
     // MARK: - URL 构造（与安卓 extListUrl / extDetailUrl 一致）

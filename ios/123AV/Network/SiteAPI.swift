@@ -31,6 +31,9 @@ struct SiteAPI {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 30
+        config.httpMaximumConnectionsPerHost = 6
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
         session = URLSession(configuration: config)
     }
 
@@ -69,7 +72,7 @@ struct SiteAPI {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SiteError.http(http.statusCode)
         }
-        guard let html = String(data: data, encoding: .utf8), !html.isEmpty else {
+        guard let html = ExtAPI.decodeHTML(data) else {
             throw SiteError.emptyResponse
         }
         return html
