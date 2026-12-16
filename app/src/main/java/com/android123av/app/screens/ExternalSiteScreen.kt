@@ -873,6 +873,130 @@ val WUXIANTS_CONFIG = ExtSiteConfig(
     detailWebView = true
 )
 
+/**
+ * 放松 Fangsung（实测 2026-12-17）：直连被地区限制 403（仅部分亚洲地区），
+ * 真机 WebView 可达，走隐藏 WebView 提取原生玻璃渲染。标签分类为官网
+ * /a片/search/{标签}（地区/女优/身材/职业/玩法/特殊/剧情/关系/品质/系列），
+ * 全部=/免费a片 全量分页，搜索=/?search=，详情=/{分类}/{标签}/{标题}A片/{id}，
+ * 官网播放源由详情页提取。未成年暗示（少女/学生/妹妹/女儿等）与偷拍/下药类不做入口。
+ */
+val FANGSUNG_CONFIG = ExtSiteConfig(
+    kind = ExtSiteKind.GENERIC_WEB, siteId = "fangsung_com",
+    titleMain = "放松", titleAccent = "Fangsung", baseUrl = "https://www.fangsung.com",
+    categories = listOf(
+        ExtCategory("全部", "/免费a片"),
+        ExtCategory("地区·台湾", "/a片/search/台湾"),
+        ExtCategory("地区·中国AV", "/a片/search/中国AV"),
+        ExtCategory("地区·日本AV", "/a片/search/日本AV"),
+        ExtCategory("地区·国产", "/a片/search/国产"),
+        ExtCategory("地区·欧美", "/a片/search/欧美"),
+        ExtCategory("地区·韩国", "/a片/search/韩国"),
+        ExtCategory("地区·香港", "/a片/search/香港"),
+        ExtCategory("地区·泰国", "/a片/search/泰国"),
+        ExtCategory("地区·越南", "/a片/search/越南"),
+        ExtCategory("女优·濑户环奈", "/a片/search/濑户环奈"),
+        ExtCategory("女优·美园和花", "/a片/search/美园和花"),
+        ExtCategory("女优·苍乃美月", "/a片/search/苍乃美月"),
+        ExtCategory("女优·南泽海香", "/a片/search/南泽海香"),
+        ExtCategory("女优·新井里真", "/a片/search/新井里真"),
+        ExtCategory("女优·角奈保", "/a片/search/角奈保"),
+        ExtCategory("女优·百田光稀", "/a片/search/百田光稀"),
+        ExtCategory("女优·青坂葵", "/a片/search/青坂葵"),
+        ExtCategory("女优·小野坂唯香", "/a片/search/小野坂唯香"),
+        ExtCategory("女优·静河", "/a片/search/静河"),
+        ExtCategory("身材·巨乳", "/a片/search/巨乳"),
+        ExtCategory("身材·爆乳", "/a片/search/爆乳"),
+        ExtCategory("身材·美女", "/a片/search/美女"),
+        ExtCategory("身材·正妹", "/a片/search/正妹"),
+        ExtCategory("身材·神乳", "/a片/search/神乳"),
+        ExtCategory("身材·极品", "/a片/search/极品"),
+        ExtCategory("身材·女神", "/a片/search/女神"),
+        ExtCategory("身材·少妇", "/a片/search/少妇"),
+        ExtCategory("职业·按摩", "/a片/search/按摩"),
+        ExtCategory("职业·老师", "/a片/search/老师"),
+        ExtCategory("职业·制服", "/a片/search/制服"),
+        ExtCategory("职业·大学", "/a片/search/大学"),
+        ExtCategory("职业·健身", "/a片/search/健身"),
+        ExtCategory("职业·模特", "/a片/search/模特"),
+        ExtCategory("职业·秘书", "/a片/search/秘书"),
+        ExtCategory("职业·空姐", "/a片/search/空姐"),
+        ExtCategory("职业·技师", "/a片/search/技师"),
+        ExtCategory("玩法·内射", "/a片/search/内射"),
+        ExtCategory("玩法·中出", "/a片/search/中出"),
+        ExtCategory("玩法·口交", "/a片/search/口交"),
+        ExtCategory("玩法·肛交", "/a片/search/肛交"),
+        ExtCategory("玩法·乳交", "/a片/search/乳交"),
+        ExtCategory("特殊·调教", "/a片/search/调教"),
+        ExtCategory("特殊·自拍", "/a片/search/自拍"),
+        ExtCategory("特殊·SM", "/a片/search/SM"),
+        ExtCategory("特殊·双飞", "/a片/search/双飞"),
+        ExtCategory("剧情·邻居", "/a片/search/邻居"),
+        ExtCategory("剧情·家庭", "/a片/search/家庭"),
+        ExtCategory("剧情·午夜", "/a片/search/午夜"),
+        ExtCategory("剧情·搭讪", "/a片/search/搭讪"),
+        ExtCategory("剧情·男友", "/a片/search/男友"),
+        ExtCategory("剧情·酒店", "/a片/search/酒店"),
+        ExtCategory("剧情·出差", "/a片/search/出差"),
+        ExtCategory("剧情·野外", "/a片/search/野外"),
+        ExtCategory("剧情·ktv", "/a片/search/ktv"),
+        ExtCategory("剧情·办公室", "/a片/search/办公室"),
+        ExtCategory("关系·人妻", "/a片/search/人妻"),
+        ExtCategory("关系·姐姐", "/a片/search/姐姐"),
+        ExtCategory("关系·偷情", "/a片/search/偷情"),
+        ExtCategory("关系·出轨", "/a片/search/出轨"),
+        ExtCategory("关系·伦理", "/a片/search/伦理"),
+        ExtCategory("关系·女友", "/a片/search/女友"),
+        ExtCategory("品质·中文", "/a片/search/中文"),
+        ExtCategory("品质·无码", "/a片/search/无码"),
+        ExtCategory("品质·JAV新", "/a片/search/JAV新"),
+        ExtCategory("品质·动漫", "/a片/search/动漫"),
+        ExtCategory("品质·主播", "/a片/search/主播"),
+        ExtCategory("品质·流出", "/a片/search/流出"),
+        ExtCategory("系列·麻豆", "/a片/search/麻豆"),
+        ExtCategory("系列·FC2PPV", "/a片/search/FC2PPV"),
+        ExtCategory("系列·IPX", "/a片/search/IPX"),
+        ExtCategory("系列·SSNI", "/a片/search/SSNI"),
+        ExtCategory("系列·EBOD", "/a片/search/EBOD"),
+        ExtCategory("系列·HND", "/a片/search/HND")
+    ),
+    useWebViewExtract = true,
+    linkRegex = """fangsung\.com/([^?#]+/\d+)(?:[?#]|$)""",
+    detailPath = "/{id}",
+    searchPath = "/?search={q}",
+    pageStyle = "query_page"
+)
+
+/**
+ * Jasna-LTX 资源库（实测 2026-12-17）：SSR 首页/详情可达，全量 9159 条，
+ * 列表 /movie/{番号}，分类 /?genre=cX=N（官网题材代码），女优 /?actor=，
+ * 详情含封面+预览截图+资源链接；列表 API 直连被 CF 403，走 WebView 提取，
+ * 无在线流时详情弹窗预览截图+跨源自动播放。
+ */
+val LTXLIB_CONFIG = ExtSiteConfig(
+    kind = ExtSiteKind.GENERIC_WEB, siteId = "ltxlib_dpdns",
+    titleMain = "Jasna-", titleAccent = "LTX", baseUrl = "https://ltxlib.dpdns.org",
+    categories = listOf(
+        ExtCategory("全部", "/"),
+        ExtCategory("中出", "/?genre=c5%3D18"),
+        ExtCategory("巨乳", "/?genre=c4%3D17"),
+        ExtCategory("熟女", "/?genre=c4%3D15"),
+        ExtCategory("素人", "/?genre=c7%3D330"),
+        ExtCategory("制服", "/?genre=c3%3D58"),
+        ExtCategory("OL", "/?genre=c3%3D114"),
+        ExtCategory("潮吹", "/?genre=c5%3D68"),
+        ExtCategory("口交", "/?genre=c5%3D72"),
+        ExtCategory("肛交", "/?genre=c5%3D74"),
+        ExtCategory("乱交", "/?genre=c5%3D110"),
+        ExtCategory("女优·JULIA", "/?actor=JULIA"),
+        ExtCategory("片单广场", "/playlist")
+    ),
+    useWebViewExtract = true,
+    linkRegex = """/movie/([A-Za-z0-9\-]+)""",
+    detailPath = "/movie/{id}",
+    searchPath = "/?q={q}",
+    pageStyle = "query_page"
+)
+
 private const val EXT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -2072,7 +2196,7 @@ private val JAVDB_DETAIL_JS = """
   function meta(p){var e=document.querySelector('meta[property="'+p+'"]');return e?e.content:'';}
   var h1=document.querySelector('h1')||document.querySelector('h2');
   var info='';
-  var panel=document.querySelector('.movie-panel-info')||document.querySelector('.panel-block')||document.querySelector('.video-detail');
+  var panel=document.querySelector('.movie-panel-info')||document.querySelector('.panel-block')||document.querySelector('.video-detail')||document.querySelector('main');
   if(panel) info=(panel.innerText||'').trim().slice(0,1200);
   var genres=[],actresses=[];
   var anchors=document.querySelectorAll('a[href]');
@@ -2097,7 +2221,7 @@ private val JAVDB_DETAIL_JS = """
   if(streams.length===0){ var pb=document.querySelector('.fluid_initial_play_button,.vjs-big-play-button,video');
     if(pb){ try{pb.click();}catch(e){} } }
   var magnets=[],mseen={};
-  var mlinks=document.querySelectorAll('a[href^="magnet:"]');
+  var mlinks=document.querySelectorAll('a[href^="magnet:"],a[href^="ed2k:"]');
   for(var n=0;n<mlinks.length;n++){
     var ma=mlinks[n],uri=ma.href||'';
     if(!uri||mseen[uri]) continue;
@@ -2127,9 +2251,10 @@ private val JAVDB_DETAIL_JS = """
   }
   var images=[],iseen={};
   var imgEls=document.querySelectorAll('.preview-images img,.tile-images img,.video-images img,a[data-fancybox] img,.columns img,.art-content img,.detail-content img,article img,.content img');
+  if(imgEls.length<2) imgEls=document.querySelectorAll('img');
   for(var im=0;im<imgEls.length;im++){
     var iu=imgEls[im].getAttribute('data-src')||imgEls[im].src||'';
-    if(!iu||iseen[iu]||/logo|icon|avatar/.test(iu)) continue;
+    if(!iu||iseen[iu]||/logo|icon|avatar|placeholder|blank/.test(iu)) continue;
     iseen[iu]=1; images.push(iu);
     if(images.length>=24) break;
   }
@@ -2863,7 +2988,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         (0 until arr.length()).mapNotNull { i ->
                             val o = arr.optJSONObject(i) ?: return@mapNotNull null
                             val uri = o.optString("uri")
-                            if (!uri.startsWith("magnet:")) null
+                            if (!uri.startsWith("magnet:") && !uri.startsWith("ed2k:")) null
                             else MagnetItem(
                                 name = o.optString("name").ifBlank { uri.take(60) },
                                 uri = uri,
@@ -2888,8 +3013,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     // JavDB 点按弹出详情（官方截图+磁力），在线播放在弹窗内：
                     // 有流直接播，无流自动全站跨源找寻播放（无需切换站点）
                     javdbDetail = video to detail
-                } else if (detail.sources.isNotEmpty() || detail.images.size > 1) {
-                    // 写真详情（图集）直接弹详情浏览，不跨源找视频
+                } else if (config.siteId == "fangsung_com" || config.siteId == "ltxlib_dpdns" ||
+                    detail.sources.isNotEmpty() || detail.images.size > 1) {
+                    // 新站/写真详情直接弹详情（预览截图+播放），不跨源找视频
                     javdbDetail = video to detail
                 } else if (stream.isNullOrBlank()) {
                     if (!tryCrossPlay(video, detail)) javdbDetail = video to detail
@@ -3524,7 +3650,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         }
                         if (detail.images.size > 1) {
                             Text(
-                                text = if (config.kind == ExtSiteKind.JAVDB) "官方截图（${detail.images.size} 张）" else "写真图集（${detail.images.size} 张）",
+                                text = if (config.kind == ExtSiteKind.JAVDB) "官方截图（${detail.images.size} 张）" else "预览截图（${detail.images.size} 张）",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface

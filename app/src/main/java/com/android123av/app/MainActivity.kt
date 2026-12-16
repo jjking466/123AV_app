@@ -129,6 +129,8 @@ fun MyApplicationApp() {
         "xmorex_com" -> XMOREX_CONFIG
         "javrate_com" -> JAVRATE_CONFIG
         "wuxiants_com" -> WUXIANTS_CONFIG
+        "fangsung_com" -> FANGSUNG_CONFIG
+        "ltxlib_dpdns" -> LTXLIB_CONFIG
         else -> null
     }
 
