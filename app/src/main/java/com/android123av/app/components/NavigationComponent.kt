@@ -1,6 +1,5 @@
 package com.android123av.app.components
 
-import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -21,12 +20,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -36,8 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android123av.app.AppDestinations
-import com.android123av.app.state.BackgroundManager
-import com.android123av.app.ui.BackgroundLayer
 import com.android123av.app.ui.GlassColors
 
 /**
@@ -66,26 +61,28 @@ fun AppNavigationBar(
         AppDestinations.FAVORITES, AppDestinations.PROFILE
     )
     val selectedIndex = destinations.indexOf(currentDestination).coerceAtLeast(0)
-    val itemWidth = lerpDp(74f, 58f)
+    // itemWidth 在 BoxWithConstraints 内按可用宽度计算，避免挤压搜索钮
     val capsuleHeight = lerpDp(64f, 52f)
     val iconSize = lerpDp(26f, 23f)
     val searchSize = lerpDp(64f, 52f)
     val labelAlpha = (1f - progress * 1.7f).coerceIn(0f, 1f)
 
-    // 选中胶囊滑动偏移（弹簧，带轻微过冲的液态感）
-    val pillOffset by animateDpAsState(
-        targetValue = itemWidth * selectedIndex,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-        label = "navPillOffset"
-    )
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
+        // 纯悬浮：胶囊宽度 = 可用宽度 - 固定正圆搜索钮 - 间距，搜索钮永不被挤压变形
+        val expandedCapsuleWidth = (maxWidth - searchSize - 10.dp).coerceAtLeast(52.dp)
+        val capsuleWidth = expandedCapsuleWidth + (52.dp - expandedCapsuleWidth) * progress
+        val itemWidth = ((expandedCapsuleWidth - 10.dp) / 4).coerceAtLeast(40.dp)
+        val pillOffset by animateDpAsState(
+            targetValue = itemWidth * selectedIndex,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+            label = "navPillOffset"
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -94,7 +91,7 @@ fun AppNavigationBar(
             LiquidGlassCapsule(
                 modifier = Modifier
                     .height(capsuleHeight)
-                    .width(lerpDp(316f, 52f)),
+                    .width(capsuleWidth),
                 shape = RoundedCornerShape(50)
             ) {
                 Box(Modifier.padding(horizontal = 5.dp, vertical = 5.dp)) {
@@ -200,7 +197,8 @@ fun AppNavigationBar(
             )
             LiquidGlassCapsule(
                 modifier = Modifier
-                    .size(searchSize)
+                    .requiredSize(searchSize)
+                    .aspectRatio(1f)
                     .graphicsLayer { scaleX = searchScale; scaleY = searchScale }
                     .clickable(interactionSource = searchInteraction, indication = null) { onSearchClick() },
                 shape = CircleShape
@@ -228,7 +226,6 @@ private fun LiquidGlassCapsule(
     shape: RoundedCornerShape,
     content: @Composable () -> Unit
 ) {
-    val config by BackgroundManager.config.collectAsState()
     val dark = isSystemInDarkTheme()
     Box(
         modifier = modifier
@@ -237,15 +234,7 @@ private fun LiquidGlassCapsule(
                 spotColor = GlassColors.Accent.copy(alpha = 0.28f))
             .clip(shape)
     ) {
-        // 模糊背景透出层
-        var bgModifier = Modifier
-            .matchParentSize()
-            .graphicsLayer { scaleX = 1.7f; scaleY = 2.6f }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            bgModifier = bgModifier.blur(22.dp)
-        }
-        Box(bgModifier) { BackgroundLayer(config) }
-        // 玻璃染色
+        // 纯悬浮玻璃：无贴图/背景层，半透明染色让下方滚动内容透出
         Box(
             Modifier.matchParentSize().background(
                 Brush.linearGradient(
@@ -254,9 +243,9 @@ private fun LiquidGlassCapsule(
                         Color(0xFF2E2447).copy(alpha = 0.42f),
                         Color(0xFF241E2E).copy(alpha = 0.50f)
                     ) else listOf(
-                        Color.White.copy(alpha = 0.34f),
-                        Color(0xFFFFE3EE).copy(alpha = 0.28f),
-                        Color(0xFFDCE9FF).copy(alpha = 0.30f)
+                        Color.White.copy(alpha = 0.22f),
+                        Color(0xFFFFE3EE).copy(alpha = 0.18f),
+                        Color(0xFFDCE9FF).copy(alpha = 0.20f)
                     )
                 )
             )

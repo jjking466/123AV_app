@@ -163,25 +163,10 @@ fun MyApplicationApp() {
     // 切换页面时恢复展开
     LaunchedEffect(appState.currentDestination.value) { navCompact = false }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        // 各页面自带 Scaffold+TopAppBar 处理状态栏内边距；此处归零避免双重叠加造成顶部大留白。
-        // 底栏高度仍由 bottomBar 槽位计入 innerPadding，内容不会被悬浮底栏遮挡。
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            AppNavigationBar(
-                currentDestination = appState.currentDestination.value,
-                onNavigateTo = { appState.navigateTo(it) },
-                onSearchClick = {
-                    appState.navigateTo(AppDestinations.HOME)
-                    SearchTrigger.request()
-                },
-                compact = navCompact
-            )
-        }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding).nestedScroll(navScrollConnection)) {
+    // 纯悬浮底栏：不使用 Scaffold bottomBar 槽位（无背景条/贴图），
+    // 内容全屏滚动从底栏后透出，底栏覆盖在内容之上；各列表自带底部 contentPadding 防遮挡。
+    Box(modifier = Modifier.fillMaxSize().nestedScroll(navScrollConnection)) {
+        Box(modifier = Modifier.fillMaxSize()) {
         when (appState.currentDestination.value) {
             AppDestinations.HOME -> if (isMissAv) MissAvNativeScreen()
             else if (extConfig != null) ExternalSiteScreen(extConfig) else HomeScreen(
@@ -253,6 +238,20 @@ fun MyApplicationApp() {
                 appState.navigateTo(AppDestinations.HOME)
             }
         }
+        }
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = androidx.compose.ui.Alignment.BottomCenter
+        ) {
+            AppNavigationBar(
+                currentDestination = appState.currentDestination.value,
+                onNavigateTo = { appState.navigateTo(it) },
+                onSearchClick = {
+                    appState.navigateTo(AppDestinations.HOME)
+                    SearchTrigger.request()
+                },
+                compact = navCompact
+            )
         }
     }
 }
