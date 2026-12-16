@@ -13,6 +13,14 @@ final class SiteStore: ObservableObject {
     @Published private(set) var hidden: Set<String>
 
     init() {
+        // 默认站必须是 123AV：无保存值/保存值已失效时回退 123av_com；
+        // 1.1.6 一次性重置旧版保存的站点（真机曾停在 AVPorn 且列表失败），
+        // 之后用户手动切换的站点正常持久化。
+        let resetKey = "site.selected.reset.v116"
+        if !UserDefaults.standard.bool(forKey: resetKey) {
+            UserDefaults.standard.set(true, forKey: resetKey)
+            UserDefaults.standard.set("123av_com", forKey: "site.selected")
+        }
         let saved = UserDefaults.standard.string(forKey: "site.selected") ?? "123av_com"
         selectedSiteId = SiteCatalog.all.contains { $0.siteId == saved } ? saved : "123av_com"
         pinned = Set(UserDefaults.standard.stringArray(forKey: "site.pinned") ?? [])

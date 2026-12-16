@@ -35,6 +35,33 @@ final class VideoListViewModel: ObservableObject {
         await load(page: target)
     }
 
+    /// WebView 回退提取 123AV 列表，成功写入状态并返回 true。
+    private func loadViaWebView(page targetPage: Int) async -> Bool {
+        let url = SiteAPI.shared.listURL(path: path, page: targetPage).absoluteString
+        guard let json = await WebExtractor.shared.extract(
+            url: url, js: WebExtractJS.main123List),
+              let data = json.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = obj["items"] as? [[String: Any]], !items.isEmpty
+        else { return false }
+        let list: [VideoItem] = items.compactMap { entry in
+            guard let code = entry["code"] as? String, !code.isEmpty else { return nil }
+            let thumb = entry["thumb"] as? String
+            return VideoItem(
+                id: code,
+                title: (entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? code,
+                duration: entry["duration"] as? String ?? "",
+                coverURL: (thumb?.isEmpty == false) ? thumb : nil)
+        }
+        guard !list.isEmpty else { return false }
+        page = targetPage
+        totalPages = max((obj["maxPage"] as? NSNumber)?.intValue ?? targetPage, targetPage)
+        videos = list
+        hasLoaded = true
+        errorMessage = nil
+        return true
+    }
+
     private func load(page targetPage: Int) async {
         guard !isLoading else { return }
         isLoading = true
@@ -42,12 +69,17 @@ final class VideoListViewModel: ObservableObject {
         do {
             let result = try await SiteAPI.shared.fetchList(
                 path: path, page: targetPage)
+            if result.videos.isEmpty, await loadViaWebView(page: targetPage) {
+                return
+            }
             page = result.pagination.currentPage
             totalPages = max(result.pagination.totalPages, page)
             videos = result.videos
             hasLoaded = true
             errorMessage = videos.isEmpty ? "暂无视频数据" : nil
         } catch {
+            // 直连失败自动切 WKWebView 提取（过验证/Cookie），再失败才提示。
+            if await loadViaWebView(page: targetPage) { return }
             if videos.isEmpty {
                 errorMessage = (error as? LocalizedError)?.errorDescription
                     ?? "加载失败，请检查网络后重试"

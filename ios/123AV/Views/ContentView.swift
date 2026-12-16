@@ -43,6 +43,13 @@ struct ContentView: View {
                 .zIndex(1)
             }
         }
+        // 开屏硬上限：2.6 秒强制进主页（SplashView 内另有 2.5 秒看门狗，双保险）。
+        .task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if showSplash {
+                withAnimation(.easeOut(duration: 0.3)) { showSplash = false }
+            }
+        }
         .statusBarHidden(display.immersiveFullscreen)
         .simultaneousGesture(
             DragGesture(minimumDistance: 12)

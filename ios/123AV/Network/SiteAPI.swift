@@ -57,8 +57,10 @@ struct SiteAPI {
         return URL(string: encoded) ?? URL(string: "\(Self.baseURL)/cn")!
     }
 
-    private func makeRequest(_ url: URL, referer: String? = nil) -> URLRequest {
+    private func makeRequest(_ url: URL, referer: String? = nil,
+                             timeout: TimeInterval? = nil) -> URLRequest {
         var request = URLRequest(url: url)
+        if let timeout = timeout { request.timeoutInterval = timeout }
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                          forHTTPHeaderField: "Accept")
@@ -67,8 +69,9 @@ struct SiteAPI {
         return request
     }
 
-    func fetchHTML(_ url: URL) async throws -> String {
-        let (data, response) = try await session.data(for: makeRequest(url))
+    func fetchHTML(_ url: URL, timeout: TimeInterval? = nil) async throws -> String {
+        let (data, response) = try await session.data(
+            for: makeRequest(url, timeout: timeout))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SiteError.http(http.statusCode)
         }
@@ -78,14 +81,20 @@ struct SiteAPI {
         return html
     }
 
-    /// 抓取一页视频列表。path 为栏目/分类路径，page 从 1 开始。
-    func fetchList(path: String, page: Int) async throws -> ListPage {
+    /// 列表页完整 URL（直连与 WebView 回退共用）。
+    func listURL(path: String, page: Int) -> URL {
         var urlString = cnURL(path).absoluteString
         if page > 1 {
             urlString += (urlString.contains("?") ? "&" : "?") + "page=\(page)"
         }
-        guard let url = URL(string: urlString) else { throw SiteError.emptyResponse }
-        let html = try await fetchHTML(url)
+        return URL(string: urlString) ?? cnURL(path)
+    }
+
+    /// 抓取一页视频列表。path 为栏目/分类路径，page 从 1 开始。
+    func fetchList(path: String, page: Int,
+                   timeout: TimeInterval? = nil) async throws -> ListPage {
+        let html = try await fetchHTML(listURL(path: path, page: page),
+                                       timeout: timeout)
         return HTMLParser.parseVideoList(html)
     }
 

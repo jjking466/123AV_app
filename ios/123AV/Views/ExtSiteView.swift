@@ -283,37 +283,32 @@ struct ExtSiteView: View {
         errorMessage = videos.isEmpty ? "未获取到内容，可切换网页版浏览" : nil
     }
 
+    /// 列表抓取（iOS 原生结构）：直连解析失败/为空自动切 WKWebView 提取，
+    /// WebView 站反之再试直连；两条都失败才由上层提示+网页版入口。
+    /// 旧实现直连失败直接报错，是真机 AVPorn 等站列表加载失败的根因。
     private func fetchList(url: String) async -> (videos: [VideoItem], maxPage: Int)? {
+        if config.useWebViewExtract {
+            if let result = await webList(url: url), !result.videos.isEmpty {
+                return result
+            }
+            return await directList(url: url)
+        }
+        if let result = await directList(url: url), !result.videos.isEmpty {
+            return result
+        }
+        return await webList(url: webFallbackUrl(directUrl: url))
+    }
+
+    /// HelloAVGirls 直连走官方 API，其 WebView 回退要打开网页版列表页而非 API。
+    private func webFallbackUrl(directUrl: String) -> String {
+        guard config.kind == .helloav else { return directUrl }
+        let base = config.baseUrl + category.path
+        return page > 1 ? base + (base.contains("?") ? "&" : "?") + "page=\(page)" : base
+    }
+
+    private func directList(url: String) async -> (videos: [VideoItem], maxPage: Int)? {
         if config.kind == .helloav {
             return await ExtAPI.parseHelloAvList(url: url, config: config)
-        }
-        if config.useWebViewExtract {
-            guard let json = await WebExtractor.shared.extract(
-                url: url, js: WebExtractJS.listJS(config: config)),
-                  let data = json.data(using: .utf8),
-                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let items = obj["items"] as? [[String: Any]]
-            else { return nil }
-            if let cats = obj["cats"] as? [[String: Any]], cats.count >= 3 {
-                navCategories = cats.compactMap { entry in
-                    guard let name = entry["name"] as? String,
-                          let path = entry["path"] as? String,
-                          !name.isEmpty, !path.isEmpty
-                    else { return nil }
-                    return ExtCategory(name: name, path: path)
-                }
-            }
-            let list: [VideoItem] = items.compactMap { entry in
-                guard let code = entry["code"] as? String, !code.isEmpty else { return nil }
-                let thumb = entry["thumb"] as? String
-                return VideoItem(
-                    id: "\(config.siteId):\(code)",
-                    title: (entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? code,
-                    duration: entry["duration"] as? String ?? "",
-                    coverURL: (thumb?.isEmpty == false) ? thumb : nil,
-                    siteId: config.siteId)
-            }
-            return (list, (obj["maxPage"] as? NSNumber)?.intValue ?? 1)
         }
         guard let html = await ExtAPI.fetch(url) else { return nil }
         let extracted = ExtAPI.extractNavCategories(html, config: config)
@@ -326,6 +321,36 @@ struct ExtSiteView: View {
         default:
             return ExtAPI.parseGenericList(html, config: config)
         }
+    }
+
+    private func webList(url: String) async -> (videos: [VideoItem], maxPage: Int)? {
+        guard let json = await WebExtractor.shared.extract(
+            url: url, js: WebExtractJS.listJS(config: config)),
+              let data = json.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = obj["items"] as? [[String: Any]], !items.isEmpty
+        else { return nil }
+        if let cats = obj["cats"] as? [[String: Any]], cats.count >= 3 {
+            navCategories = cats.compactMap { entry in
+                guard let name = entry["name"] as? String,
+                      let path = entry["path"] as? String,
+                      !name.isEmpty, !path.isEmpty
+                else { return nil }
+                return ExtCategory(name: name, path: path)
+            }
+        }
+        let list: [VideoItem] = items.compactMap { entry in
+            guard let code = entry["code"] as? String, !code.isEmpty else { return nil }
+            let thumb = entry["thumb"] as? String
+            return VideoItem(
+                id: "\(config.siteId):\(code)",
+                title: (entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? code,
+                duration: entry["duration"] as? String ?? "",
+                coverURL: (thumb?.isEmpty == false) ? thumb : nil,
+                siteId: config.siteId)
+        }
+        guard !list.isEmpty else { return nil }
+        return (list, (obj["maxPage"] as? NSNumber)?.intValue ?? 1)
     }
 }
 

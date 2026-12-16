@@ -97,7 +97,21 @@ final class WebExtractor: NSObject, WKNavigationDelegate {
 enum WebExtractJS {
     static func listJS(config: ExtSiteConfig) -> String {
         if config.kind == .javdb { return javdbList }
-        let pattern = config.linkRegex.replacingOccurrences(of: "/", with: "\\/")
+        // aplovesoon/hohoj/helloav 配置无 linkRegex，按其详情链接结构补正则，
+        // 否则直连失败切 WebView 时提取不到任何条目。
+        let rawPattern: String
+        switch config.kind {
+        case .aplovesoon: rawPattern = "/videos/(\\d+)"
+        case .hohoj: rawPattern = "/video\\?id=(\\d+)"
+        case .helloav: rawPattern = "/av/(\\d+)"
+        default: rawPattern = config.linkRegex
+        }
+        // 嵌入 JS 字符串前必须转义反斜杠：旧实现把 \d 直接写进 JS 字符串，
+        // JS 里 "\d" 等于 "d"，数字类正则全部失效。
+        let pattern = rawPattern
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "/", with: "\\/")
         return """
         (function(){
           var seen={}, out=[];
@@ -189,6 +203,64 @@ enum WebExtractJS {
         })()
         """
     }
+
+    /// 123AV 主站列表提取（直连失败时 WebView 回退）：卡片 a[href*="/v/"]。
+    static let main123List = """
+    (function(){
+      var seen={}, out=[];
+      var anchors=document.querySelectorAll('a[href*="/v/"]');
+      for(var i=0;i<anchors.length;i++){
+        var a=anchors[i];
+        var m=(a.href||'').match(/\\/v\\/([A-Za-z0-9\\-_]+)/);
+        if(!m||seen[m[1]]) continue;
+        var node=a, card=a;
+        for(var d=0;d<5&&node.parentElement;d++){
+          node=node.parentElement;
+          var links=node.querySelectorAll('a[href*="/v/"]'), ids={};
+          for(var q=0;q<links.length;q++){ var mm=(links[q].href||'').match(/\\/v\\/([A-Za-z0-9\\-_]+)/); if(mm) ids[mm[1]]=1; }
+          if(Object.keys(ids).length>1) break;
+          card=node;
+        }
+        var img=card.querySelector('img')||a.querySelector('img');
+        var titleEl=card.querySelector('.card__title,h1,h2,h3,h4,.title');
+        var title=(titleEl?(titleEl.innerText||'').trim():'')
+          ||(a.getAttribute('title')||'').trim()
+          ||(img&&img.alt?img.alt.trim():'');
+        if(!title){
+          var lines=(card.innerText||'').split('\\n').map(function(x){return x.trim();})
+            .filter(function(x){return x.length>3&&!/^\\d{1,2}:\\d{2}(:\\d{2})?$/.test(x);});
+          lines.sort(function(x,y){return y.length-x.length;});
+          title=lines.length?lines[0]:'';
+        }
+        title=title.replace(/\\s+/g,' ').trim();
+        if(title.length<3) continue;
+        var thumb='';
+        if(img){
+          var cands=[img.getAttribute('data-original'),img.getAttribute('data-src'),
+            img.getAttribute('data-lazy-src'),
+            (img.getAttribute('srcset')||'').split(',')[0].trim().split(' ')[0],img.src];
+          for(var c=0;c<cands.length;c++){
+            var u=(cands[c]||'').trim();
+            if(u&&u.indexOf('data:')!==0&&!/logo|icon|placeholder|blank/.test(u)){ thumb=u; break; }
+          }
+        }
+        if(thumb.indexOf('//')===0) thumb='https:'+thumb;
+        seen[m[1]]=1;
+        var durM=(card.innerText||'').match(/\\b\\d{1,2}:\\d{2}(:\\d{2})?\\b/);
+        out.push({code:m[1],title:title,thumb:thumb,href:a.href,duration:durM?durM[0]:''});
+        if(out.length>=60) break;
+      }
+      var maxPage=1;
+      var total=document.querySelector('.pager__total');
+      if(total){ var tm=(total.innerText||'').match(/(\\d+)/); if(tm) maxPage=parseInt(tm[1],10); }
+      var pageLinks=document.querySelectorAll('a[href*="page="]');
+      for(var j=0;j<pageLinks.length;j++){
+        var pm=(pageLinks[j].href||'').match(/[?&]page=(\\d+)/);
+        if(pm) maxPage=Math.max(maxPage,parseInt(pm[1],10));
+      }
+      return JSON.stringify({items:out,maxPage:maxPage,title:document.title||''});
+    })()
+    """
 
     static let javdbList = """
     (function(){

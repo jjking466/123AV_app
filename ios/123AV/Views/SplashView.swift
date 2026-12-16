@@ -31,34 +31,23 @@ struct SplashView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if covers.isEmpty {
-                LinearGradient(
-                    colors: [Color(red: 0.165, green: 0.102, blue: 0.133), .black],
-                    startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-            } else {
-                posterWall
-                    .opacity(wallAlpha)
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.25), location: 0),
-                        .init(color: .clear, location: 0.55),
-                        .init(color: .black.opacity(0.92), location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-                    .opacity(wallAlpha)
-            }
+            // 无缓存时也渲染同款 4 列倾斜占位海报墙（渐变封面+竖排标题条），
+            // 不空白等待；真实封面到达后无缝替换（与安卓样式一致）。
+            posterWall
+                .opacity(wallAlpha)
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.25), location: 0),
+                    .init(color: .clear, location: 0.55),
+                    .init(color: .black.opacity(0.92), location: 1)
+                ],
+                startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .opacity(wallAlpha)
 
             if phase == .particle {
-                if let hero = covers.first {
-                    AsyncImage(url: URL(string: hero.url)) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Color(white: 0.25)
-                        }
-                    }
+                if let hero = covers.first, !hero.url.isEmpty {
+                    SplashCoverImage(url: hero.url, index: 0)
                     .frame(width: 150, height: 150 / 0.72)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -104,18 +93,27 @@ struct SplashView: View {
 
     // MARK: - 海报墙
 
+    /// 实际渲染的封面：无缓存时用占位封面（空 URL 显示渐变），保证海报墙样式完整。
+    private var wallCovers: [SplashCover] {
+        if !covers.isEmpty { return covers }
+        let labels = ["精选", "周榜", "热门", "新作"]
+        return (0..<Self.displayCount).map {
+            SplashCover(url: "", label: labels[$0 % labels.count])
+        }
+    }
+
     private var posterWall: some View {
         GeometryReader { geo in
             HStack(alignment: .top, spacing: 8) {
                 ForEach(0..<4, id: \.self) { col in
                     if col > 0 {
                         verticalTextStrip(
-                            label: covers[(col * 6) % covers.count].label)
+                            label: wallCovers[(col * 6) % wallCovers.count].label)
                     }
                     VStack(spacing: 8) {
                         ForEach(0..<6, id: \.self) { row in
                             let index = col * 6 + row
-                            coverCell(url: covers[index % covers.count].url,
+                            coverCell(url: wallCovers[index % wallCovers.count].url,
                                       index: index,
                                       width: (geo.size.width - 24 - 3 * 26) / 4)
                         }
@@ -157,37 +155,25 @@ struct SplashView: View {
     // MARK: - 流程
 
     private func run() async {
-        let startedAt = Date()
-        let refresh = Task { () -> [SplashCover] in
-            await Self.fetchWeekCoverPool()
+        // 硬性看门狗：2.5 秒强制进主页，与网络请求完全解耦。
+        // 旧实现用 withTaskGroup 等封面池，cancelAll 后任务组仍要等
+        // 4 个网络请求收尾，真机无代理时卡约 12 秒。
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            finish()
         }
-        if covers.isEmpty {
-            // 最多等 2.5 秒拿封面池
-            let fetched = await withTaskGroup(of: [SplashCover].self) { group in
-                group.addTask { await refresh.value }
-                group.addTask {
-                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                    return []
-                }
-                let first = await group.next() ?? []
-                group.cancelAll()
-                return first
-            }
-            if !fetched.isEmpty {
-                Self.saveCachedCovers(fetched)
+        // 封面池后台刷新（周榜 48 抽 24），不阻塞开屏流程；
+        // 展示期内到达且当前是占位墙时替换为真实封面。
+        Task { @MainActor in
+            let fetched = await Self.fetchWeekCoverPool()
+            guard !fetched.isEmpty else { return }
+            Self.saveCachedCovers(fetched)
+            if covers.isEmpty, phase == .show, !finished {
                 covers = fetched.shuffled().prefix(Self.displayCount).map { $0 }
             }
-        } else {
-            Task {
-                let fetched = await refresh.value
-                if !fetched.isEmpty { Self.saveCachedCovers(fetched) }
-            }
         }
-        let elapsed = Date().timeIntervalSince(startedAt)
-        if elapsed < 1.2 {
-            try? await Task.sleep(
-                nanoseconds: UInt64((1.2 - elapsed) * 1_000_000_000))
-        }
+        // 最短展示 1.2 秒 + 粒子 0.85 秒，总时长约 2.05 秒 < 2.5 秒上限。
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
         await playParticleAndFinish()
     }
 
@@ -217,7 +203,7 @@ struct SplashView: View {
             for page in 1...4 {
                 group.addTask {
                     guard let result = try? await SiteAPI.shared.fetchList(
-                        path: "all?sort=week", page: page) else { return [] }
+                        path: "all?sort=week", page: page, timeout: 3) else { return [] }
                     return result.videos.compactMap { video in
                         guard let cover = video.coverURL, !cover.isEmpty
                         else { return nil }
@@ -272,7 +258,7 @@ struct SplashView: View {
     }
 }
 
-/// 单张海报封面：依次浮现（每张延迟 35ms，450ms 淡入上移）。
+/// 单张海报封面：依次浮现（每张延迟 35ms，450ms 淡入上移，与安卓一致）。
 private struct SplashCoverCell: View {
     let url: String
     let index: Int
@@ -280,22 +266,56 @@ private struct SplashCoverCell: View {
     @State private var visible = false
 
     var body: some View {
-        AsyncImage(url: URL(string: url)) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
+        SplashCoverImage(url: url, index: index)
+            .frame(width: width, height: width / 0.72)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 24)
+            .task {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(index) * 35_000_000)
+                withAnimation(.easeOut(duration: 0.45)) { visible = true }
+            }
+    }
+}
+
+/// 开屏封面图：带 UA + Referer 加载（防盗链，与安卓 Coil 一致）；
+/// 无 URL/加载失败显示粉紫渐变占位，占位墙不空白。
+private struct SplashCoverImage: View {
+    let url: String
+    let index: Int
+    @State private var image: UIImage?
+
+    private var placeholder: some View {
+        let palettes: [[Color]] = [
+            [Color(red: 0.91, green: 0.35, blue: 0.51), Color(red: 0.45, green: 0.20, blue: 0.55)],
+            [Color(red: 0.55, green: 0.35, blue: 0.85), Color(red: 0.20, green: 0.25, blue: 0.55)],
+            [Color(red: 0.98, green: 0.55, blue: 0.70), Color(red: 0.85, green: 0.45, blue: 0.85)],
+            [Color(red: 0.35, green: 0.55, blue: 0.90), Color(red: 0.25, green: 0.30, blue: 0.60)]
+        ]
+        return LinearGradient(
+            colors: palettes[abs(index) % palettes.count],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    var body: some View {
+        Group {
+            if let image = image {
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Color(white: 0.25)
+                placeholder
             }
         }
-        .frame(width: width, height: width / 0.72)
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .opacity(visible ? 1 : 0)
-        .offset(y: visible ? 0 : 24)
-        .task {
-            try? await Task.sleep(
-                nanoseconds: UInt64(index) * 35_000_000)
-            withAnimation(.easeOut(duration: 0.45)) { visible = true }
+        .task(id: url) {
+            guard !url.isEmpty, let target = URL(string: url) else { return }
+            var request = URLRequest(url: target, timeoutInterval: 4)
+            request.setValue(SiteAPI.userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("https://123av.com/", forHTTPHeaderField: "Referer")
+            if let (data, _) = try? await URLSession.shared.data(for: request),
+               let loaded = UIImage(data: data) {
+                image = loaded
+            }
         }
     }
 }
