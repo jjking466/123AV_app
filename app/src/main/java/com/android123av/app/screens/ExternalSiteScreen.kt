@@ -622,8 +622,8 @@ val PORNA91_CONFIG = ExtSiteConfig(
         ExtCategory("巨乳", "/comic/index/search?keyword=%E5%B7%A8%E4%B9%B3")
     ),
     useWebViewExtract = false,
-    linkRegex = """/comic/index/avdetail\?video_key=([A-Za-z0-9]+)""",
-    detailPath = "/comic/index/avdetail?video_key={id}",
+    linkRegex = """/comic/index/(?:av)?detail\?video_key=([A-Za-z0-9]+)""",
+    detailPath = "/comic/index/detail?video_key={id}",
     searchPath = "/comic/index/search?keyword={q}",
     pageStyle = "query_page",
     detailWebView = true
@@ -1123,7 +1123,11 @@ private fun isJunkTitle(title: String): Boolean {
     if (lower in JUNK_TITLES) return true
     if (lower.startsWith("visit our other") || lower.startsWith("#")) return true
     if (lower.contains("censoreduncensored") || lower.contains("categoriesporn")) return true
-    if (t.length > 42 && !t.contains(" ") && !t.contains("【") && !t.contains("-")) return true
+    // 无空格超长串多为导航拼接（英文），但中文标题天然无空格（JAV777/91Porna
+    // 长中文标题曾被全过滤导致未获取到内容），含中日韩文字时不适用此规则
+    val hasCjk = t.any { it in '\u4e00'..'\u9fff' || it in '\u3040'..'\u30ff' }
+    if (!hasCjk && t.length > 42 && !t.contains(" ") && !t.contains("【") &&
+        !t.contains("-")) return true
     return false
 }
 
@@ -1465,7 +1469,7 @@ private fun parseMjvStream(html: String): String? = try {
                 null
             } ?: continue
             val url = e.groupValues[3] + plain + e.groupValues[4]
-            if (url.startsWith("http") && (url.contains(".m3u8") || url.contains(".mp4"))) {
+            if (url.startsWith("http") && (url.contains(".m3u8") || url.contains(".mp4")) && !isPreviewOrAdStream(url)) {
                 result = url
                 break
             }
@@ -1516,6 +1520,18 @@ private fun unpackPacker(html: String): String? {
     }
 }
 
+
+/** 广告/预览流判定：MJV 详情页相关推荐的悬停预览 mp4 全在 gifb.imgstream 域名
+ * （9smv_* 约 9 秒、CH/HH 编号 thumb），误选会只播约 10 秒；飞机AV/69VJ 的
+ * thumb 预览同理。通用提取一律过滤，只留正片流。 */
+private fun isPreviewOrAdStream(url: String): Boolean {
+    val u = url.lowercase()
+    return u.contains("preview") || u.contains("9smv") || u.contains("thumb") ||
+        u.contains(".t.mp4") || u.contains("320x240") || u.contains("/assets/") ||
+        u.contains("bigbuckbunny") || u.contains("gifb.") || u.contains("imgstream") ||
+        Regex("""/(?:ch|hh)\d+\.mp4""").containsMatchIn(u)
+}
+
 private fun findStreamIn(text: String): String? {
     val t = text.replace("\\/", "/")
     Regex("""https?://[^"'\\ ]+\.m3u8[^"'\\ ]*""").find(t)?.value?.let { return it }
@@ -1530,11 +1546,7 @@ private fun findStreamIn(text: String): String? {
         ?.let { return it }
     return Regex("""https?://[^"'\\ ]+\.mp4[^"'\\ ]*""").findAll(t)
         .map { it.value }
-        .firstOrNull {
-            !it.contains("preview", true) && !it.contains("9smv", true) &&
-                !it.contains("bigbuckbunny", true) && !it.contains("thumb", true) &&
-                !it.contains(".t.mp4", true) && !it.contains("320x240", true)
-        }
+        .firstOrNull { !isPreviewOrAdStream(it) }
 }
 
 /**
@@ -1676,16 +1688,11 @@ private fun parseGenericDetail(
         return Regex("""https?://[^"'\\ ]+\.m3u8[^"'\\ ]*""").find(t)?.value
             ?: Regex("""https?://[^"'\\ ]+\.mp4[^"'\\ ]*""").findAll(t)
                 .map { it.value }
-                .firstOrNull {
-                    !it.contains("preview", true) && !it.contains("9smv", true) &&
-                        !it.contains("thumb", true) && !it.contains(".t.mp4", true) &&
-                        !it.contains("320x240", true) && !it.contains("/assets/", true)
-                }
+                .firstOrNull { !isPreviewOrAdStream(it) }
     }
-    var stream = findStream(html)
-    if (stream == null && config.siteId == "mjv001_com") {
-        stream = parseMjvStream(html)
-    }
+    // MJV 正片在 mvarr 加密条目里，页面明文 mp4 全是相关推荐预览，必须优先解密；
+    // 解密失败返回 null 走跨源完整版，不要拿预览流充数。
+    var stream = if (config.siteId == "mjv001_com") parseMjvStream(html) else findStream(html)
     if (stream == null) {
         val iframeSrc = doc.select("iframe[src]").map { it.absUrl("src") }
             .firstOrNull {
@@ -2120,6 +2127,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     if (count == lastCount && count > 0) stablePolls++ else stablePolls = 0
                     lastCount = count
                     val accept = when {
+                        // MelonsTube 等 CF 站每页约 20 条：满页稳定即接受，不等凑 24
+                        count >= 20 && stablePolls >= 1 && elapsed >= 1_200 -> true
                         count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
                         count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
                         count >= 4 && stablePolls >= 2 && elapsed > 12_000 -> true
