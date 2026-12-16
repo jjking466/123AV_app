@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -882,7 +883,7 @@ val WUXIANTS_CONFIG = ExtSiteConfig(
  */
 val FANGSUNG_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "fangsung_com",
-    titleMain = "放松", titleAccent = "Fangsung", baseUrl = "https://www.fangsung.com",
+    titleMain = "放松", titleAccent = "Fangsung", baseUrl = "https://www.fangsung.com", mirrors = listOf("https://fangsung.com"),
     categories = listOf(
         ExtCategory("全部", "/免费a片"),
         ExtCategory("地区·台湾", "/a片/search/台湾"),
@@ -960,7 +961,7 @@ val FANGSUNG_CONFIG = ExtSiteConfig(
         ExtCategory("系列·HND", "/a片/search/HND")
     ),
     useWebViewExtract = true,
-    linkRegex = """fangsung\.com/([^?#]+/\d+)(?:[?#]|$)""",
+    linkRegex = """fangsung\.com/([^?#]+/\d+)(?:\.html)?(?:[?#]|$)""",
     detailPath = "/{id}",
     searchPath = "/?search={q}",
     pageStyle = "query_page"
@@ -2233,6 +2234,27 @@ private val JAVDB_DETAIL_JS = """
   if(streams.length===0){ var pb=document.querySelector('.fluid_initial_play_button,.vjs-big-play-button,video');
     if(pb){ try{pb.click();}catch(e){} } }
   var magnets=[],mseen={};
+  // LTX 等站 ed2k/磁力经加密 API 下发后只挂在复制按钮闭包里，DOM 无明文：
+  // 拦截 clipboard.writeText 并自动点复制按钮，把链接捕获到 window.__capLinks
+  try{
+    if(!window.__capHook){
+      window.__capHook=1; window.__capLinks=[];
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        var _wt=navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText=function(t){ try{window.__capLinks.push(String(t));}catch(e){} return _wt(t).catch(function(){}); };
+      }
+      document.addEventListener('copy',function(e){
+        try{ var t=e.clipboardData&&e.clipboardData.getData('text'); if(t) window.__capLinks.push(t); }catch(err){}
+      },true);
+    }
+    var cbtns=document.querySelectorAll('button,a,[role=button]');
+    for(var cb=0;cb<cbtns.length;cb++){
+      var ct=(cbtns[cb].innerText||cbtns[cb].textContent||'').replace(/\s+/g,' ').trim();
+      if(ct.length<=24&&/(复制|複製|copy).*(ed2k|磁力|magnet|链接|連結)/i.test(ct)&&!cbtns[cb].dataset.__capClicked){
+        cbtns[cb].dataset.__capClicked='1'; try{cbtns[cb].click();}catch(e){}
+      }
+    }
+  }catch(e){}
   var mlinks=document.querySelectorAll('a[href^="magnet:"],a[href^="ed2k:"]');
   for(var n=0;n<mlinks.length;n++){
     var ma=mlinks[n],uri=ma.href||'';
@@ -2263,6 +2285,29 @@ private val JAVDB_DETAIL_JS = """
     var ename=parts.length>2?decodeURIComponent(parts[2]):eu.slice(0,60);
     var esize=parts.length>3?(parseInt(parts[3],10)/1073741824).toFixed(1)+'G':'';
     magnets.push({name:ename,uri:eu,meta:esize});
+    if(magnets.length>=50) break;
+  }
+  // 捕获的剪贴板链接 + localStorage/sessionStorage 全量扫描（LTX 资源缓存）
+  var extraTexts=[];
+  try{ if(window.__capLinks) extraTexts=extraTexts.concat(window.__capLinks); }catch(e){}
+  try{
+    [window.localStorage,window.sessionStorage].forEach(function(st){
+      if(!st) return;
+      for(var si=0;si<st.length&&si<80;si++){
+        var sv=st.getItem(st.key(si))||'';
+        if(sv.length>200000) sv=sv.slice(0,200000);
+        if(/ed2k:|magnet:/.test(sv)) extraTexts.push(sv.replace(/\\u0026/g,'&').replace(/\\\//g,'/'));
+      }
+    });
+  }catch(e){}
+  if(extraTexts.length) rawHtml=rawHtml+'\n'+extraTexts.join('\n');
+  var edRe2=/ed2k:\/\/\|file\|[^"'<> ]+/g;
+  while((em=edRe2.exec(rawHtml))!==null){
+    var eu2=em[0]; if(mseen[eu2]) continue; mseen[eu2]=1;
+    var parts2=eu2.split('|');
+    var ename2=parts2.length>2?decodeURIComponent(parts2[2]):eu2.slice(0,60);
+    var esize2=parts2.length>3?(parseInt(parts2[3],10)/1073741824).toFixed(1)+'G':'';
+    magnets.push({name:ename2,uri:eu2,meta:esize2});
     if(magnets.length>=50) break;
   }
   var mgRe=/magnet:\?xt=urn:btih:[^"'<> ]+/g;
@@ -2787,7 +2832,19 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         else -> false
                     }
                     if (accept) { result = best ?: json; break }
-                    if (json.optString("title").contains("moment", ignoreCase = true)) {
+                    // 放松地区限制：www 域 403 时自动换裸域重试（官网 301 到 www，
+                    // 但部分地区裸域可过验证），再失败先访首页拿 Cookie 后重进分类
+                    if (config.siteId == "fangsung_com" && count == 0 && !reloaded &&
+                        elapsed > 8_000
+                    ) {
+                        reloaded = true
+                        statusText = "正在切换线路重试…"
+                        wv.loadUrl(
+                            if (url.startsWith("https://www.fangsung.com")) {
+                                url.replaceFirst("https://www.fangsung.com", "https://fangsung.com")
+                            } else url
+                        )
+                    } else if (json.optString("title").contains("moment", ignoreCase = true)) {
                         statusText = "正在通过站点验证，请稍候…"
                         if (!reloaded && elapsed > 15_000 && count == 0) {
                             reloaded = true
@@ -2981,13 +3038,29 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 val wv = webView
                 val detailUrl = if (config.kind == ExtSiteKind.JAVDB) "${config.baseUrl}/v/$rawId" else extDetailUrl(config, rawId)
                 if (wv == null) { resolving = false; return }
+                // LTX/放松：弹窗先出（封面+标题+截图占位），后台解析刷新，
+                // 不再卡「正在解析详情」等满 20 秒
+                if (config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com") {
+                    javdbDetail = video to ExtDetail(
+                        title = video.title,
+                        cover = video.thumbnailUrl,
+                        stream = null,
+                        details = VideoDetails(
+                            code = rawId, releaseDate = "", duration = "",
+                            performer = "", maker = "", genres = emptyList()
+                        ),
+                        infoText = "正在加载详情…",
+                        images = listOfNotNull(video.thumbnailUrl)
+                    )
+                    resolving = false
+                }
                 wv.loadUrl(detailUrl)
                 val startedAt = System.currentTimeMillis()
                 val deadline = startedAt + 30_000
                 var json: JSONObject? = null
                 while (System.currentTimeMillis() < deadline) {
                     // 无限臀山播放页 document.write 后即有源，轮询减半提速
-                    delay(if (config.siteId == "wuxiants_com") 450 else 900)
+                    delay(if (config.siteId == "wuxiants_com" || config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com") 350 else 900)
                     val j = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
                     if (j != null && j.optString("title").isNotBlank() &&
                         !j.optString("title").contains("moment", ignoreCase = true)
@@ -3002,10 +3075,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         // LTX/放松详情 API 慢，图片先到不提前接受（ed2k/源后到），等满 20 秒
                         val slowDetail = config.siteId == "ltxlib_dpdns" ||
                             config.siteId == "fangsung_com"
+                        // LTX/放松弹窗已先出：拿到链接/源即刷新收尾；
+                        // 无链接最多等 7 秒（原 20 秒解析过慢真机反馈）
                         if (hasStream || hasSources || hasMagnets ||
                             (!slowDetail && hasImages) ||
                             System.currentTimeMillis() - startedAt >
-                            (if (slowDetail) 20_000 else 15_000)
+                            (if (slowDetail) 7_000 else 15_000)
                         ) break
                     }
                 }
@@ -3674,20 +3749,25 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
 
             javdbDetail?.let { (video, detail) ->
                 Box(
-                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
+                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f))
                         .clickable { javdbDetail = null },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(0.88f).fillMaxHeight(0.86f)
-                            // 高不透明玻璃：先垫 96% 不透明底再叠玻璃高光，
-                            // 避免文字与背景列表重叠看不清（LTX 真机反馈）
-                            .clip(RoundedCornerShape(24.dp))
+                            // 液态玻璃详情：全局背景透出 + 玻璃染色保证可读
+                            // （LTX 真机反馈详情不是液态玻璃；原 96% 实色太闷）
+                            .clip(RoundedCornerShape(28.dp))
                             .background(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                                RoundedCornerShape(24.dp)
+                                Brush.verticalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
+                                    )
+                                ),
+                                RoundedCornerShape(28.dp)
                             )
-                            .glassCard(24.dp)
+                            .glassCard(28.dp)
                             .clickable { }
                             .verticalScroll(rememberScrollState())
                             .padding(20.dp),
