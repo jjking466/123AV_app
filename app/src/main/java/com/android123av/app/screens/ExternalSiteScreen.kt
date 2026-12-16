@@ -1052,11 +1052,23 @@ private fun extListUrl(config: ExtSiteConfig, category: ExtCategory, keyword: St
             }
         }
     }
-    return applyMirror(config, url)
+    return applyMirror(config, encodeNonAscii(url))
+}
+
+/** 中文路径百分号编码（放松 /a片/search/台湾 等，WebView 直载中文易失败）。 */
+private fun encodeNonAscii(url: String): String {
+    val sb = StringBuilder()
+    for (c in url) {
+        if (c.code < 128) sb.append(c)
+        else for (b in c.toString().toByteArray(Charsets.UTF_8)) {
+            sb.append('%').append("%02X".format(b.toInt() and 0xFF))
+        }
+    }
+    return sb.toString()
 }
 
 private fun extDetailUrl(config: ExtSiteConfig, rawId: String): String =
-    applyMirror(config, config.baseUrl + config.detailPath.replace("{id}", rawId))
+    applyMirror(config, encodeNonAscii(config.baseUrl + config.detailPath.replace("{id}", rawId)))
 
 /** 手动选择的镜像域名（siteId -> baseUrl），列表/详情 URL 生成时替换主域名。 */
 object MirrorOverride {
@@ -2239,12 +2251,42 @@ private val JAVDB_DETAIL_JS = """
     magnets.push({name:name||uri.slice(0,60),uri:uri,meta:metaText});
     if(magnets.length>=50) break;
   }
+  // ed2k/磁力常藏在内嵌 JSON/按钮 data 中而非 a[href]（LTX 复制 ed2k 按钮）：
+  // 全页 HTML 正则兜底提取
+  var rawHtml=html.replace(/&amp;/g,'&');
+  var edRe=/ed2k:\/\/\|file\|[^"'<> ]+/g,em;
+  while((em=edRe.exec(rawHtml))!==null){
+    var eu=em[0];
+    if(mseen[eu]) continue;
+    mseen[eu]=1;
+    var parts=eu.split('|');
+    var ename=parts.length>2?decodeURIComponent(parts[2]):eu.slice(0,60);
+    var esize=parts.length>3?(parseInt(parts[3],10)/1073741824).toFixed(1)+'G':'';
+    magnets.push({name:ename,uri:eu,meta:esize});
+    if(magnets.length>=50) break;
+  }
+  var mgRe=/magnet:\?xt=urn:btih:[^"'<> ]+/g;
+  while((em=mgRe.exec(rawHtml))!==null){
+    if(mseen[em[0]]) continue;
+    mseen[em[0]]=1;
+    magnets.push({name:em[0].slice(0,60),uri:em[0],meta:''});
+    if(magnets.length>=50) break;
+  }
   var sources=[],sseen={};
+  // 原站源地址：iframe embed 优先列为播放源
+  var iframes=document.querySelectorAll('iframe[src]');
+  for(var fi=0;fi<iframes.length;fi++){
+    var iu2=iframes[fi].src||'';
+    if(!/^https?:\/\//.test(iu2)||sseen[iu2]) continue;
+    if(/ads|doubleclick|googlesyndication|recaptcha|turnstile/i.test(iu2)) continue;
+    sseen[iu2]=1; sources.push({name:'原站源地址'+(sources.length+1),embed:iu2});
+    if(sources.length>=6) break;
+  }
   var sels=document.querySelectorAll('a[href],button,[data-link],[data-src],[data-embed],[data-server]');
   for(var s2=0;s2<sels.length;s2++){
     var el=sels[s2],st=(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
     var su=el.getAttribute('data-link')||el.getAttribute('data-src')||el.getAttribute('data-embed')||el.href||'';
-    if(!st||st.length>28||!/^(stream|server|播放源|线路|線路)/i.test(st)) continue;
+    if(!st||st.length>28||!/^(stream|server|播放源|线路|線路|播放|在线播放|線上播放)/i.test(st)) continue;
     if(!/^https?:\/\//.test(su)||sseen[su]) continue;
     sseen[su]=1; sources.push({name:st,embed:su});
     if(sources.length>=10) break;
@@ -2430,6 +2472,28 @@ private fun unwrapJsJsonExt(raw: String?): JSONObject? {
     }
 }
 
+
+/**
+ * DMM 预览截图长图（LTX 官网 ShotGallery 同源拼法）：番号 -> pics.dmm.co.jp
+ * {prefix}{番号小写}{数字补5位}pl.jpg，逐候选 HEAD 验证 200 后取首个。
+ */
+private fun dmmSheetUrl(code: String): String? {
+    val m = Regex("""^([A-Za-z]+)-?(\d+)$""").find(code.trim()) ?: return null
+    val letters = m.groupValues[1].lowercase()
+    val digits = m.groupValues[2].padStart(5, '0')
+    for (prefix in listOf("", "1", "118")) {
+        val id = "$prefix$letters$digits"
+        val url = "https://pics.dmm.co.jp/digital/video/$id/${id}pl.jpg"
+        try {
+            val req = Request.Builder().url(url).head()
+                .header("User-Agent", EXT_UA).build()
+            getOkHttpClient().newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) return url
+            }
+        } catch (e: Exception) { /* 试下一候选 */ }
+    }
+    return null
+}
 
 /** 跨源自动播放：无流站源按番号到可播站源搜索匹配。返回 (来源站名, stream, referer)。 */
 private fun crossSourceStream(code: String, excludeSiteId: String): Triple<String, String, String>? {
@@ -2711,6 +2775,11 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         config.siteId == "javdock_com" && count >= 12 && elapsed >= 800 -> true
                         config.siteId == "javdock_com" && count >= 8 &&
                             stablePolls >= 1 && elapsed >= 1_500 -> true
+                        // 放松每页条数少/懒加载慢：8 条稳定即接受
+                        config.siteId == "fangsung_com" && count >= 8 &&
+                            stablePolls >= 1 && elapsed >= 1_500 -> true
+                        config.siteId == "fangsung_com" && count >= 4 &&
+                            stablePolls >= 2 && elapsed >= 6_000 -> true
                         count >= 20 && stablePolls >= 1 && elapsed >= 1_200 -> true
                         count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
                         count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
@@ -2734,7 +2803,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 if (result == null) {
                     isLoading = false
                     if (videos.isEmpty()) {
-                        errorText = "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
+                        errorText = if (config.siteId == "fangsung_com") {
+                            "放松站地区限制或验证未通过（官网仅部分亚洲地区可访问），" +
+                                "请开代理后重试或切换网页版浏览"
+                        } else {
+                            "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
+                        }
                     } else {
                         Toast.makeText(context, "加载失败，请重试", Toast.LENGTH_SHORT).show()
                     }
@@ -2924,9 +2998,14 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         val hasMagnets = (j.optJSONArray("magnets")?.length() ?: 0) > 0
                         // 写真详情无流：图片够多即接受，不等满 15 秒
                         val hasImages = (j.optJSONArray("images")?.length() ?: 0) > 1
-                        // 等正片流出现（跳过广告预-roll），最多等 15 秒
-                        if (hasStream || hasSources || hasMagnets || hasImages ||
-                            System.currentTimeMillis() - startedAt > 15_000
+                        // 等正片流出现（跳过广告预-roll），最多等 15 秒；
+                        // LTX/放松详情 API 慢，图片先到不提前接受（ed2k/源后到），等满 20 秒
+                        val slowDetail = config.siteId == "ltxlib_dpdns" ||
+                            config.siteId == "fangsung_com"
+                        if (hasStream || hasSources || hasMagnets ||
+                            (!slowDetail && hasImages) ||
+                            System.currentTimeMillis() - startedAt >
+                            (if (slowDetail) 20_000 else 15_000)
                         ) break
                     }
                 }
@@ -2981,9 +3060,22 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             )
                         }
                     } ?: emptyList(),
-                    images = json.optJSONArray("images")?.let { arr ->
-                        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { u -> u.startsWith("http") } }
-                    } ?: emptyList(),
+                    images = run {
+                        val extracted = json.optJSONArray("images")?.let { arr ->
+                            (0 until arr.length()).mapNotNull {
+                                arr.optString(it).takeIf { u -> u.startsWith("http") }
+                            }
+                        } ?: emptyList()
+                        if (config.siteId == "ltxlib_dpdns") {
+                            // LTX 预览截图为 DMM 截图长图（官网 ShotGallery 同源）：
+                            // 按番号拼候选并验证可达，网格图即长图全幅显示；
+                            // 无长图时用封面占位，截图区必须可见
+                            val sheet = withContext(Dispatchers.IO) {
+                                dmmSheetUrl(rawId)
+                            }
+                            listOfNotNull(sheet ?: video.thumbnailUrl)
+                        } else extracted
+                    },
                     magnets = json.optJSONArray("magnets")?.let { arr ->
                         (0 until arr.length()).mapNotNull { i ->
                             val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -3582,12 +3674,19 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
 
             javdbDetail?.let { (video, detail) ->
                 Box(
-                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))
+                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
                         .clickable { javdbDetail = null },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(0.88f).fillMaxHeight(0.86f)
+                            // 高不透明玻璃：先垫 96% 不透明底再叠玻璃高光，
+                            // 避免文字与背景列表重叠看不清（LTX 真机反馈）
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                RoundedCornerShape(24.dp)
+                            )
                             .glassCard(24.dp)
                             .clickable { }
                             .verticalScroll(rememberScrollState())
@@ -3648,14 +3747,46 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (detail.images.size > 1) {
+                        if (detail.images.isNotEmpty() ||
+                            config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com"
+                        ) {
                             Text(
                                 text = if (config.kind == ExtSiteKind.JAVDB) "官方截图（${detail.images.size} 张）" else "预览截图（${detail.images.size} 张）",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            detail.images.chunked(3).forEach { rowImages ->
+                            if (detail.images.isEmpty()) {
+                                Text(
+                                    text = "暂无预览截图，可网页版打开查看",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (detail.images.size == 1) {
+                                // 单张截图长图（LTX DMM sheet）全幅显示
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(detail.images[0])
+                                        .setHeader("User-Agent", EXT_UA)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = detail.title,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .aspectRatio(800f / 538f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { gallery = detail.images to 0 },
+                                    contentScale = ContentScale.Crop,
+                                    placeholder = ColorPainter(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    error = ColorPainter(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                )
+                            }
+                            detail.images.drop(if (detail.images.size == 1) 1 else 0)
+                                .chunked(3).forEach { rowImages ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     rowImages.forEach { imgUrl ->
                                         AsyncImage(
@@ -3772,10 +3903,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         GlassChip(
-                                            text = "复制磁力",
+                                            text = if (magnet.uri.startsWith("ed2k:")) "复制 ED2K" else "复制磁力",
                                             onClick = {
                                                 clipboard.setText(AnnotatedString(magnet.uri))
-                                                Toast.makeText(context, "磁力链接已复制", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "链接已复制", Toast.LENGTH_SHORT).show()
                                             }
                                         )
                                         GlassChip(
