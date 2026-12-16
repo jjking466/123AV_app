@@ -17,7 +17,7 @@ final class WebExtractor: NSObject, WKNavigationDelegate {
         config.websiteDataStore = .default()
         let view = WKWebView(
             frame: CGRect(x: 0, y: 0, width: 360, height: 640), configuration: config)
-        view.customUserAgent = ExtAPI.ua
+        // 不设 customUserAgent：WKWebView 默认即真机 Safari UA，与 Safari 测试一致。
         view.navigationDelegate = self
         webView = view
         return view
@@ -37,6 +37,7 @@ final class WebExtractor: NSObject, WKNavigationDelegate {
         guard let target = URL(string: url.replacingOccurrences(of: " ", with: "%20")) else {
             return nil
         }
+        AppLog.debug("WebView", "提取加载 \(url)")
         view.load(URLRequest(url: target))
 
         let start = Date()
@@ -89,7 +90,21 @@ final class WebExtractor: NSObject, WKNavigationDelegate {
                 view.load(URLRequest(url: target))
             }
         }
-        return bestCount >= 1 ? best : nil
+        if bestCount >= 1 {
+            AppLog.info("WebView", "提取成功 \(url) 条数=\(bestCount)")
+            return best
+        }
+        AppLog.error("WebView", "提取超时/为空 \(url) 页面标题=\(view.title ?? "-") 当前URL=\(view.url?.absoluteString ?? "-")")
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        AppLog.error("WebView", webView.url?.absoluteString ?? "导航", error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        AppLog.error("WebView", webView.url?.absoluteString ?? "导航", error)
     }
 }
 

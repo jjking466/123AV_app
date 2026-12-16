@@ -22,20 +22,12 @@ struct SiteAPI {
     static let shared = SiteAPI()
 
     static let baseURL = "https://123av.com"
-    /// 与 Android 版相同的移动端 UA（已实测可正常抓取）。
-    static let userAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 9 Build/AD1A.240411.003.A5; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.54 Mobile Safari/537.36"
+    /// iPhone Safari UA，与真机 Safari 测试一致。
+    static let userAgent = ExtAPI.ua
 
-    private let session: URLSession
+    private var session: URLSession { NetSession.shared }
 
-    private init() {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 30
-        config.httpMaximumConnectionsPerHost = 6
-        config.httpCookieStorage = .shared
-        config.httpShouldSetCookies = true
-        session = URLSession(configuration: config)
-    }
+    private init() {}
 
     /// 归一化中文路径：接受 "new"、"/cn/new"、完整 URL 等形式，统一为
     /// https://123av.com/cn/{path}，避免 /cn/cn/ 重复拼接。
@@ -61,24 +53,33 @@ struct SiteAPI {
                              timeout: TimeInterval? = nil) -> URLRequest {
         var request = URLRequest(url: url)
         if let timeout = timeout { request.timeoutInterval = timeout }
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                         forHTTPHeaderField: "Accept")
-        request.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+        ExtAPI.applySafariHeaders(&request)
         request.setValue(referer ?? "\(Self.baseURL)/", forHTTPHeaderField: "Referer")
         return request
     }
 
     func fetchHTML(_ url: URL, timeout: TimeInterval? = nil) async throws -> String {
-        let (data, response) = try await session.data(
-            for: makeRequest(url, timeout: timeout))
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw SiteError.http(http.statusCode)
+        let start = Date()
+        do {
+            let (data, response) = try await session.data(
+                for: makeRequest(url, timeout: timeout))
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                AppLog.warn("123AV", "\(url.absoluteString) HTTP \(http.statusCode) \(ms)ms")
+                throw SiteError.http(http.statusCode)
+            }
+            guard let html = ExtAPI.decodeHTML(data) else {
+                AppLog.error("123AV", "\(url.absoluteString) 内容解码失败 \(data.count)字节")
+                throw SiteError.emptyResponse
+            }
+            AppLog.debug("123AV", "\(url.absoluteString) \(data.count)字节 \(ms)ms")
+            return html
+        } catch let error as SiteError {
+            throw error
+        } catch {
+            AppLog.error("123AV", url.absoluteString, error)
+            throw error
         }
-        guard let html = ExtAPI.decodeHTML(data) else {
-            throw SiteError.emptyResponse
-        }
-        return html
     }
 
     /// 列表页完整 URL（直连与 WebView 回退共用）。

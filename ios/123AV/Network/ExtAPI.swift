@@ -4,18 +4,23 @@ import Foundation
 /// 外部站点网络与解析层：与安卓 v1.1.4 ExternalSiteScreen.kt 逻辑对齐。
 /// 直连站 URLSession 抓取 + 正则解析；WebView 站走 WebExtractor 隐藏提取。
 enum ExtAPI {
-    static let ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
-        + "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    /// iPhone Safari UA：与真机 Safari 测试一致，避免站点按安卓 UA 拦截/跳转。
+    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 30
-        config.httpMaximumConnectionsPerHost = 6
-        config.httpCookieStorage = .shared
-        config.httpShouldSetCookies = true
-        return URLSession(configuration: config)
-    }()
+    /// Safari 导航请求头对齐（Accept/语言/Sec-Fetch），连接检测与抓取共用。
+    static func applySafariHeaders(_ request: inout URLRequest) {
+        request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                         forHTTPHeaderField: "Accept")
+        request.setValue("zh-CN,zh-Hans;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("document", forHTTPHeaderField: "Sec-Fetch-Dest")
+        request.setValue("navigate", forHTTPHeaderField: "Sec-Fetch-Mode")
+        request.setValue("none", forHTTPHeaderField: "Sec-Fetch-Site")
+        request.setValue("?1", forHTTPHeaderField: "Sec-Fetch-User")
+        request.setValue("1", forHTTPHeaderField: "Upgrade-Insecure-Requests")
+    }
+
+    private static var session: URLSession { NetSession.shared }
 
     // MARK: - 基础工具
 
@@ -79,6 +84,7 @@ enum ExtAPI {
     /// 「连接失败」；改 Range 只取首字节 + 10 秒超时 + 失败重试一次 +
     /// www/裸域互换再试。
     static func probe(_ urlString: String) async -> Int? {
+        AppLog.debug("Probe", "开始探测 \(urlString) 代理=\(ProxyStore.summary)")
         var candidates = [urlString]
         if let host = URL(string: urlString)?.host {
             if host.hasPrefix("www.") {
@@ -90,29 +96,33 @@ enum ExtAPI {
             }
         }
         for candidate in candidates {
-            for _ in 0..<2 {
-                if let ms = await probeOnce(candidate) { return ms }
+            for attempt in 0..<2 {
+                let result = await NetSession.probe(candidate)
+                if let status = result.status {
+                    AppLog.info("Probe", "\(candidate) HTTP \(status) \(result.ms)ms")
+                    return result.ms
+                }
+                if let error = result.error {
+                    AppLog.error("Probe", "\(candidate) 第\(attempt + 1)次", error)
+                } else {
+                    AppLog.warn("Probe", "\(candidate) 第\(attempt + 1)次无响应")
+                }
             }
         }
+        AppLog.error("Probe", "\(urlString) 全部探测失败（Safari 方式请求仍不通，多为被墙/代理未接管）")
         return nil
-    }
-
-    private static func probeOnce(_ urlString: String) async -> Int? {
-        guard let url = URL(string: urlString) else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue(ua, forHTTPHeaderField: "User-Agent")
-        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
-        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        let start = Date()
-        guard let (_, response) = try? await session.data(for: request),
-              response is HTTPURLResponse else { return nil }
-        return Int(Date().timeIntervalSince(start) * 1000)
     }
 
     static func fetchRaw(_ urlString: String, referer: String? = nil) async -> String? {
         for attempt in 0..<2 {
             if let html = await fetchRawOnce(urlString, referer: referer) { return html }
             if attempt == 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+        }
+        // 直连失败自愈：发现可用本地代理（代理 App 未全局接管）则启用后重试一次。
+        if await NetDiag.autoHealProxyIfNeeded(),
+           let html = await fetchRawOnce(urlString, referer: referer) {
+            AppLog.info("Fetch", "启用本地代理后抓取成功 \(urlString)")
+            return html
         }
         return nil
     }
@@ -124,22 +134,39 @@ enum ExtAPI {
         allowed.insert(charactersIn: "%[]")
         let encoded = urlString.replacingOccurrences(of: " ", with: "%20")
             .addingPercentEncoding(withAllowedCharacters: allowed) ?? urlString
-        guard let url = URL(string: encoded) else { return nil }
+        guard let url = URL(string: encoded) else {
+            AppLog.error("Fetch", "URL 无效 \(urlString)")
+            return nil
+        }
         var request = URLRequest(url: url)
-        request.setValue(ua, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                         forHTTPHeaderField: "Accept")
-        // MJV 无中文 Accept-Language 时服务端不下发 mvarr 播放源数据（实测）
-        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        // Safari 请求头对齐；中文 Accept-Language 亦满足 MJV 下发播放源要求。
+        applySafariHeaders(&request)
         if let referer = referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if urlString.contains("mjv001.com") {
             request.setValue("YES_Eighteen=IamOverEighteenYearsOld", forHTTPHeaderField: "Cookie")
         }
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode),
-              let html = decodeHTML(data)
-        else { return nil }
-        return decodeDocumentWrite(html)
+        let start = Date()
+        do {
+            let (data, response) = try await session.data(for: request)
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            guard let http = response as? HTTPURLResponse else {
+                AppLog.error("Fetch", "\(urlString) 非 HTTP 响应")
+                return nil
+            }
+            guard (200..<400).contains(http.statusCode) else {
+                AppLog.warn("Fetch", "\(urlString) HTTP \(http.statusCode) \(data.count)字节 \(ms)ms")
+                return nil
+            }
+            guard let html = decodeHTML(data) else {
+                AppLog.error("Fetch", "\(urlString) HTTP \(http.statusCode) 内容解码失败 \(data.count)字节")
+                return nil
+            }
+            AppLog.debug("Fetch", "\(urlString) HTTP \(http.statusCode) \(data.count)字节 \(ms)ms")
+            return decodeDocumentWrite(html)
+        } catch {
+            AppLog.error("Fetch", urlString, error)
+            return nil
+        }
     }
 
     /// 解 document.write(decodeURIComponent(atob("..."))) 整页混淆
@@ -185,10 +212,18 @@ enum ExtAPI {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue(referer, forHTTPHeaderField: "Referer")
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
-        return decodeHTML(data)
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else {
+                AppLog.warn("Fetch", "POST \(urlString) HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+                return nil
+            }
+            return decodeHTML(data)
+        } catch {
+            AppLog.error("Fetch", "POST \(urlString)", error)
+            return nil
+        }
     }
 
     // MARK: - URL 构造（与安卓 extListUrl / extDetailUrl 一致）

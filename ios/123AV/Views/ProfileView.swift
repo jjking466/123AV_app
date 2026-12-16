@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 
 /// 我的页：离线账号、外观（背景/模糊/全屏）、可用性检测、关于。
 struct ProfileView: View {
@@ -14,6 +15,12 @@ struct ProfileView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var latencyResults: [String: Int] = [:]
     @State private var isTesting = false
+    @ObservedObject private var appLog = AppLog.shared
+    @State private var diagSummary: String?
+    @State private var isDiagnosing = false
+    @State private var proxyEnabled = ProxyStore.enabled
+    @State private var proxyHost = ProxyStore.host
+    @State private var proxyPort = ProxyStore.port > 0 ? String(ProxyStore.port) : ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,6 +30,7 @@ struct ProfileView: View {
                 accountSection
                 appearanceSection
                 availabilitySection
+                logSection
                 aboutSection
             }
             .padding(16)
@@ -182,10 +190,20 @@ struct ProfileView: View {
                 .glassButton(prominent: true)
                 .disabled(isTesting)
             }
+            Text("点右侧 Safari 图标可用 iPhone Safari 打开站点测试：Safari 能开而 App 不能，多为代理规则未包含 App 流量；Safari 也打不开则是网络/代理本身问题。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
             ForEach(SiteCatalog.all) { site in
                 HStack {
                     Text(site.displayName)
                     Spacer()
+                    Button {
+                        openInSafari(site)
+                    } label: {
+                        Image(systemName: "safari")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.accentColor)
                     if let ms = latencyResults[site.siteId] {
                         Text(ms < 0 ? "连接失败" : "\(ms)ms")
                             .font(.footnote)
@@ -229,13 +247,96 @@ struct ProfileView: View {
         }
     }
 
+    // MARK: - 运行日志与网络诊断
+
+    private var logSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AndroidSectionHeader(title: "运行日志", subtitle: "所有错误信息都在日志里记录")
+            HStack {
+                Text("日志 \(appLog.entries.count) 条，警告/错误 \(appLog.errorCount) 条")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Spacer()
+                NavigationLink("查看日志") { LogView() }
+                    .glassButton(prominent: true)
+            }
+            HStack(spacing: 10) {
+                Button(isDiagnosing ? "诊断中…" : "一键网络诊断") {
+                    Task { await runDiagnostics() }
+                }
+                .glassButton()
+                .disabled(isDiagnosing)
+                Button("Safari 测试 123AV") {
+                    if let url = URL(string: "https://123av.com/cn") {
+                        AppLog.info("Safari", "用 Safari 打开 \(url.absoluteString)")
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .glassButton()
+            }
+            if let diagSummary = diagSummary {
+                Text(diagSummary)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .textSelection(.enabled)
+            }
+            Divider()
+            Toggle("手动代理（代理 App 未全局接管时）", isOn: $proxyEnabled)
+            if proxyEnabled {
+                HStack(spacing: 10) {
+                    TextField("主机", text: $proxyHost)
+                        .textFieldStyle(.roundedBorder)
+                        .autocapitalization(.none)
+                    TextField("端口", text: $proxyPort)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                    Button("应用") { applyProxy() }
+                        .glassButton(prominent: true)
+                }
+            }
+            Text("当前代理：\(ProxyStore.summary)。直连失败时 App 会自动探测本机常见代理端口并启用。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+        .padding(18)
+        .glassCard(cornerRadius: 24)
+        .onChange(of: proxyEnabled) { enabled in
+            if !enabled { ProxyStore.disable() }
+        }
+    }
+
+    private func applyProxy() {
+        guard let port = Int(proxyPort), (1...65535).contains(port) else {
+            AppLog.warn("Proxy", "手动代理端口无效 \(proxyPort)")
+            return
+        }
+        ProxyStore.enable(host: proxyHost.isEmpty ? "127.0.0.1" : proxyHost, port: port)
+    }
+
+    private func runDiagnostics() async {
+        guard !isDiagnosing else { return }
+        isDiagnosing = true
+        defer { isDiagnosing = false }
+        diagSummary = await NetDiag.runDiagnostics()
+        proxyEnabled = ProxyStore.enabled
+        proxyHost = ProxyStore.host
+        proxyPort = ProxyStore.port > 0 ? String(ProxyStore.port) : ""
+    }
+
+    private func openInSafari(_ site: ExtSiteConfig) {
+        let urlString = site.kind == .main123 ? "https://123av.com/cn" : site.baseUrl + "/"
+        guard let url = URL(string: urlString) else { return }
+        AppLog.info("Safari", "用 Safari 打开 \(site.displayName) \(urlString)")
+        UIApplication.shared.open(url)
+    }
+
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             AndroidSectionHeader(title: "关于")
             HStack {
                 Text("版本")
                 Spacer()
-                Text("1.1.7")
+                Text("1.1.8（日志版）")
                     .foregroundColor(.secondary)
             }
             HStack {

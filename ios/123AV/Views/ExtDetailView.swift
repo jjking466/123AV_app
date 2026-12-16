@@ -285,6 +285,7 @@ struct ExtDetailView: View {
         }
 
         guard let loadedDetail = loaded else {
+            AppLog.error("Detail", "详情加载失败 \(detailUrl)")
             errorMessage = "详情加载失败，可切换网页版浏览"
             return
         }

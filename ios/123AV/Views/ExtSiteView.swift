@@ -270,6 +270,7 @@ struct ExtSiteView: View {
             config, category: category, keyword: searchKeyword, page: targetPage)
         let result = await fetchList(url: url)
         guard let result = result else {
+            AppLog.error("List", "\(config.displayName) 列表加载失败 url=\(url)")
             if videos.isEmpty || reset {
                 videos = []
                 errorMessage = "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
@@ -280,6 +281,11 @@ struct ExtSiteView: View {
         totalPages = result.maxPage <= targetPage && result.videos.count >= 12
             ? targetPage + 1 : max(result.maxPage, targetPage)
         videos = result.videos
+        if videos.isEmpty {
+            AppLog.warn("List", "\(config.displayName) 列表解析为空 url=\(url)")
+        } else {
+            AppLog.info("List", "\(config.displayName) 第\(targetPage)页 \(videos.count)条")
+        }
         errorMessage = videos.isEmpty ? "未获取到内容，可切换网页版浏览" : nil
     }
 

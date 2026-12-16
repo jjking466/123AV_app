@@ -33,9 +33,11 @@ struct StreamPlayerView: View {
 
     private func setup() {
         guard let url = URL(string: streamURL) else {
+            AppLog.error("Player", "播放地址无效 \(streamURL)")
             onFailure()
             return
         }
+        AppLog.info("Player", "开始播放 \(streamURL) referer=\(referer)")
         // m3u8 与分片必须带 Referer 与 UA，否则部分站返回 403。
         let asset = AVURLAsset(url: url, options: [
             "AVURLAssetHTTPHeaderFieldsKey": [
@@ -47,6 +49,11 @@ struct StreamPlayerView: View {
         statusObservation?.invalidate()
         statusObservation = item.observe(\.status, options: [.new]) { observed, _ in
             if observed.status == .failed {
+                if let error = observed.error {
+                    AppLog.error("Player", streamURL, error)
+                } else {
+                    AppLog.error("Player", "播放失败（无错误信息）\(streamURL)")
+                }
                 DispatchQueue.main.async {
                     if !failed {
                         failed = true
