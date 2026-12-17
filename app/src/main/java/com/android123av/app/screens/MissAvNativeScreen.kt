@@ -9,6 +9,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebSettings
+import android.graphics.Bitmap
+import android.webkit.ConsoleMessage
+import android.webkit.WebResourceError
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -60,6 +63,7 @@ import com.android123av.app.VideoPlayerActivity
 import com.android123av.app.models.Video
 import com.android123av.app.models.VideoDetails
 import com.android123av.app.network.setStreamReferer
+import com.android123av.app.state.AppLog
 import com.android123av.app.state.LocalFavoritesManager
 import com.android123av.app.components.PaginationComponent
 import com.android123av.app.ui.GlassChip
@@ -162,8 +166,36 @@ private fun createMissAvWebView(
     // 不加图片/窗口等额外开关，该版真机秒加载
     settings.userAgentString = MISSAV_UA
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-    webChromeClient = WebChromeClient()
+    AppLog.info("MissAV", "创建 WebView UA=$MISSAV_UA")
+    webChromeClient = object : WebChromeClient() {
+        override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
+            msg?.let { AppLog.debug("MissAV-Console", "${it.messageLevel()} ${it.message()?.take(300)} @${it.sourceId()?.take(120)}:${it.lineNumber()}") }
+            return super.onConsoleMessage(msg)
+        }
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            if (newProgress == 100) AppLog.debug("MissAV", "页面加载进度100% url=${view?.url}")
+            super.onProgressChanged(view, newProgress)
+        }
+    }
     webViewClient = object : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            AppLog.info("MissAV", "onPageStarted url=$url")
+            super.onPageStarted(view, url, favicon)
+        }
+        override fun onPageFinished(view: WebView?, url: String?) {
+            AppLog.info("MissAV", "onPageFinished url=$url title=${view?.title}")
+            super.onPageFinished(view, url)
+        }
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            AppLog.warn("MissAV", "onReceivedError main=${request?.isForMainFrame} code=${error?.errorCode} desc=${error?.description} url=${request?.url}")
+            super.onReceivedError(view, request, error)
+        }
+        override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+            if (request?.isForMainFrame == true) {
+                AppLog.warn("MissAV", "onReceivedHttpError main=true status=${errorResponse?.statusCode} url=${request.url}")
+            }
+            super.onReceivedHttpError(view, request, errorResponse)
+        }
         override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?
@@ -214,7 +246,7 @@ private val LIST_JS = """
   var challenge=!!document.querySelector('#challenge-form,.cf-turnstile,iframe[src*="challenges.cloudflare.com"],script[src*="challenge-platform"]')
     ||/just a moment|verify you are human|checking your browser/i.test(document.title+' '+bt.slice(0,2000))
     ||bt.indexOf('确认您是真人')>=0||bt.indexOf('正在验证')>=0;
-  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||'',url:location.href,challenge:challenge});
+  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||'',url:location.href,challenge:challenge,anchors:anchors.length,bodyLen:bt.length,ready:document.readyState,htmlLen:document.documentElement.innerHTML.length});
 })()
 """.trimIndent()
 
@@ -289,6 +321,7 @@ suspend fun resolveMissAvFavorite(context: Context, video: Video): FavoritePlayb
                 android.view.View.MeasureSpec.makeMeasureSpec(640, android.view.View.MeasureSpec.EXACTLY)
             )
             wv.layout(0, 0, 360, 640)
+            AppLog.info("MissAV", "收藏解析开始 code=$code url=$detailUrl")
             wv.loadUrl(detailUrl)
             val deadline = System.currentTimeMillis() + 30_000
             var detail: JSONObject? = null
@@ -467,27 +500,40 @@ fun MissAvNativeScreen() {
             errorText = null
             statusText = "正在通过站点验证并加载…"
             interceptedStream = null
+            val startedAt = System.currentTimeMillis()
+            AppLog.info("MissAV", "loadList 开始 url=${listUrl()} category=${category.name} page=$page search=$searchKeyword")
             wv.loadUrl(listUrl())
             // 沿用 v1.2.5：900ms 轮询、40 秒超时、隐藏 WebView 不切可见
             val deadline = System.currentTimeMillis() + 40_000
             var result: JSONObject? = null
+            var poll = 0
+            var lastJson: JSONObject? = null
             while (System.currentTimeMillis() < deadline) {
                 delay(900)
-                val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
+                poll++
+                val raw = wv.evalJs(LIST_JS)
+                val json = unwrapJsJson(raw)
+                if (json == null) {
+                    AppLog.warn("MissAV", "loadList 轮询#$poll eval无结果 raw=${raw?.take(120)} elapsed=${System.currentTimeMillis()-startedAt}ms wvUrl=${wv.url} wvTitle=${wv.title}")
+                    continue
+                }
+                lastJson = json
                 val items = json.optJSONArray("items")
+                AppLog.info("MissAV", "loadList 轮询#$poll items=${items?.length() ?: 0} challenge=${json.optBoolean("challenge")} title=${json.optString("title").take(80)} url=${json.optString("url")} anchors=${json.optInt("anchors")} bodyLen=${json.optInt("bodyLen")} htmlLen=${json.optInt("htmlLen")} ready=${json.optString("ready")} elapsed=${System.currentTimeMillis()-startedAt}ms")
                 if (items != null && items.length() >= 4) {
                     result = json
                     break
                 }
                 val title = json.optString("title")
-                if (title.contains("moment", ignoreCase = true)) {
+                if (title.contains("moment", ignoreCase = true) || json.optBoolean("challenge")) {
                     statusText = "正在通过站点验证，请稍候…"
                 }
             }
+            AppLog.info("MissAV", "loadList 结束 success=${result != null} polls=$poll elapsed=${System.currentTimeMillis()-startedAt}ms lastTitle=${lastJson?.optString("title")} lastUrl=${lastJson?.optString("url")} challenge=${lastJson?.optBoolean("challenge")}")
             if (result == null) {
                 isLoading = false
                 if (videos.isEmpty()) {
-                    errorText = "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
+                    errorText = "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览，或导出日志回传定位"
                 } else {
                     Toast.makeText(context, "加载失败，请重试", Toast.LENGTH_SHORT).show()
                 }
@@ -513,6 +559,8 @@ fun MissAvNativeScreen() {
         loadJob = scope.launch {
             resolvingTitle = video.title
             interceptedStream = null
+            AppLog.info("MissAV", "openDetail 开始 code=$code url=$detailUrl")
+            AppLog.info("MissAV", "收藏解析开始 code=$code url=$detailUrl")
             wv.loadUrl(detailUrl)
             val deadline = System.currentTimeMillis() + 30_000
             var detail: JSONObject? = null
@@ -531,6 +579,7 @@ fun MissAvNativeScreen() {
                 if (!stream.isNullOrBlank()) break
             }
             resolvingTitle = null
+            AppLog.info("MissAV", "openDetail 结束 code=$code hasStream=${!stream.isNullOrBlank()} title=${detail?.optString("title")?.take(80)}")
             if (stream.isNullOrBlank()) {
                 Toast.makeText(
                     context,
@@ -778,6 +827,10 @@ fun MissAvNativeScreen() {
                                         text = "打开网页版",
                                         selected = true,
                                         onClick = { showWebFallback = true }
+                                    )
+                                    GlassChip(
+                                        text = "导出日志",
+                                        onClick = { AppLog.exportShare(context) }
                                     )
                                 }
                             }

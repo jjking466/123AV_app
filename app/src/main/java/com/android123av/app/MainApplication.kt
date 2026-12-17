@@ -13,10 +13,12 @@ import com.android123av.app.state.BackgroundManager
 import com.android123av.app.state.DisplaySettingsManager
 import com.android123av.app.state.ThemeStateManager
 import com.android123av.app.network.clearVideoUrlCache
+import com.android123av.app.state.AppLog
 
 class MainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        AppLog.initialize(applicationContext)
         // 初始化站点与网络
         SiteManager.initialize(applicationContext)
         initializeNetworkService(applicationContext)

@@ -71,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.android123av.app.models.Video
+import com.android123av.app.state.AppLog
 import com.android123av.app.state.LocalFavoritesManager
 import org.json.JSONObject
 import kotlinx.coroutines.delay
@@ -237,6 +238,17 @@ fun SettingsScreen(
             )
 
             JavDbAccountSection()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "运行日志",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            AppLogSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -1465,3 +1477,62 @@ private val JAVDB_FAV_JS = """
   return JSON.stringify({items:out,login:isLogin});
 })()
 """.trimIndent()
+
+
+@Composable
+private fun AppLogSection() {
+    val context = LocalContext.current
+    var showLog by remember { mutableStateOf(false) }
+    var onlyErrors by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(text = "运行日志（可导出）", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "记录站点加载/验证过程（如 MissAV 卡验证）。加载失败后导出日志发回，可定位卡在哪一步。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassChip(text = "查看日志", onClick = { showLog = true })
+                GlassChip(text = "导出日志", selected = true, onClick = { AppLog.exportShare(context) })
+                GlassChip(text = "清空", onClick = {
+                    AppLog.clear(); refreshKey++
+                    Toast.makeText(context, "日志已清空", Toast.LENGTH_SHORT).show()
+                })
+            }
+        }
+    }
+    if (showLog) {
+        val text = remember(onlyErrors, refreshKey) { AppLog.snapshot(onlyErrors) }
+        Dialog(onDismissRequest = { showLog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.86f),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = "运行日志", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassChip(text = "全部", selected = !onlyErrors, onClick = { onlyErrors = false })
+                        GlassChip(text = "仅警告/错误", selected = onlyErrors, onClick = { onlyErrors = true })
+                        GlassChip(text = "复制", onClick = {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("123AV日志", AppLog.snapshot(onlyErrors)))
+                            Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show()
+                        })
+                        GlassChip(text = "导出", selected = true, onClick = { AppLog.exportShare(context) })
+                    }
+                    Box(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        Text(text = text, style = MaterialTheme.typography.bodySmall)
+                    }
+                    GlassChip(text = "关闭", onClick = { showLog = false })
+                }
+            }
+        }
+    }
+}
