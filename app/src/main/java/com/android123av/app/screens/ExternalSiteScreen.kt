@@ -149,7 +149,7 @@ val JAVDB_CONFIG = ExtSiteConfig(
         ExtCategory("FC2", "/fc2"),
     ),
     useWebViewExtract = true,
-    loginUrl = "https://javdb.com/login"
+    loginUrl = "https://javdb.com/auth/signin"
 )
 
 val APLOVESOON_CONFIG = ExtSiteConfig(
@@ -2790,7 +2790,10 @@ private fun genericListJs(config: ExtSiteConfig): String {
     if(sumM){ if(!pagerCurrent) pagerCurrent=parseInt(sumM[1],10)||0;
       pagerTotal=parseInt(sumM[2],10)||0; }
   }
-  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,pagerCurrent:pagerCurrent,pagerTotal:pagerTotal,title:document.title||'',cats:cats,href:location.href,nextHref:nextHref,prevHref:prevHref});
+  var challenge=!!document.querySelector('#challenge-form,.cf-turnstile,iframe[src*="challenges.cloudflare.com"],script[src*="challenge-platform"]')
+    ||/just a moment|verify you are human|checking your browser/i.test((document.title||'')+' '+bodyText.slice(0,2000))
+    ||bodyText.indexOf('确认您是真人')>=0||bodyText.indexOf('正在验证')>=0;
+  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,pagerCurrent:pagerCurrent,pagerTotal:pagerTotal,title:document.title||'',challenge:challenge,cats:cats,href:location.href,nextHref:nextHref,prevHref:prevHref});
 })()
 """.trimIndent()
 }
@@ -3568,13 +3571,21 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     )
                     val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config)))
                     if (json == null) {
-                        // JS 返回空也不能跳过计时：超 8 秒切可见完成验证
-                        if (System.currentTimeMillis() - startAt > 8_000 && !verifyDismissed) {
+                        // v1.3.4：JS 返回空多为页面慢/跳转中，不等于验证。
+                        // 旧逻辑超 8 秒无条件切可见，XMoreX 正常加载也被
+                        // 误弹验证页。只在标题确为 CF 验证时才切可见。
+                        val t = wv.title.orEmpty()
+                        if ((t.contains("moment", ignoreCase = true) ||
+                                t.contains("验证")) &&
+                            System.currentTimeMillis() - startAt > 8_000 && !verifyDismissed
+                        ) {
                             if (!verifyVisible) {
                                 verifyVisible = true
                                 deadline = maxOf(deadline, System.currentTimeMillis() + 60_000)
                             }
                             statusText = "请在页面中完成验证，完成后自动加载…"
+                        } else if (System.currentTimeMillis() - startAt > 15_000) {
+                            statusText = "加载较慢，可继续等待或打开网页版"
                         }
                         continue
                     }
@@ -3585,13 +3596,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     // 触发相同页误判「无更多分页」（XMoreX/JavRate/SupJav 真机）
                     val navOk = navigated(json)
                     if (!navOk) {
+                        // 翻页未到达目标页是加载慢，不是验证，不误弹验证页
                         stablePolls = 0; lastCount = -1
-                        if (System.currentTimeMillis() - startAt > 8_000 && !verifyDismissed) {
-                            if (!verifyVisible) {
-                                verifyVisible = true
-                                deadline = maxOf(deadline, System.currentTimeMillis() + 60_000)
-                            }
-                        }
                         continue
                     }
                     if (count > (best?.optJSONArray("items")?.length() ?: 0)) best = json
@@ -3643,15 +3649,18 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         }
                         result = cand; break
                     }
-                    if (count == 0 && elapsed > 8_000 && !verifyDismissed) {
-                        // 不再只认标题含 moment（MissAV v1.3.0 真机验证页不弹）；
-                        // 无条目超 8 秒切可见，也不再自动重载重置 CF 验证
+                    if (count > 0 && verifyVisible) verifyVisible = false
+                    val challenged = json.optBoolean("challenge") ||
+                        json.optString("title").contains("moment", ignoreCase = true)
+                    if (count == 0 && challenged && elapsed > 8_000 && !verifyDismissed) {
+                        // v1.3.4：只有确有 CF 验证证据才切可见；
+                        // 无条目但页面正常（XMoreX 提取慢）不再误弹
                         if (!verifyVisible) {
                             verifyVisible = true
                             deadline = maxOf(deadline, System.currentTimeMillis() + 60_000)
                         }
                         statusText = "请在页面中完成验证，完成后自动加载…"
-                    } else if (json.optString("title").contains("moment", ignoreCase = true)) {
+                    } else if (challenged) {
                         statusText = "正在通过站点验证，请稍候…"
                     } else if (elapsed > 15_000) {
                         statusText = "加载较慢，可继续等待或打开网页版"

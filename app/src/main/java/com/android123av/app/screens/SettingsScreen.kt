@@ -72,6 +72,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.android123av.app.models.Video
 import com.android123av.app.state.AppLog
+import com.android123av.app.state.SiteStatusChecker
+import com.android123av.app.state.SiteStatusResult
 import com.android123av.app.state.LocalFavoritesManager
 import org.json.JSONObject
 import kotlinx.coroutines.delay
@@ -1237,6 +1239,98 @@ private fun JavDbAccountSection() {
         }
     }
 
+    var detecting by remember { mutableStateOf(false) }
+
+    /** JavDB 账号登录检测（v1.3.4）：离屏 WebView 打开官网，
+     *  用官网页面状态判断是否已登录并提取账号名，结果写入运行日志。 */
+    fun detectLogin() {
+        if (detecting) return
+        val wv = syncWebViewRef[0] ?: runCatching {
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webViewClient = WebViewClient()
+            }
+        }.getOrElse {
+            status = "WebView 不可用，无法检测 JavDB 登录状态"
+            return
+        }.also { syncWebViewRef[0] = it }
+        detecting = true
+        status = "正在检测 JavDB 登录状态…"
+        AppLog.info("JavDB", "账号登录检测开始 savedName=${accountName.ifBlank { "(无)" }}")
+        scope.launch {
+            // 直达独立登录页：已登录会跳走/显示账号，未登录出现密码表单
+            wv.loadUrl("https://javdb.com/auth/signin")
+            var logged: Boolean? = null
+            var detectedName = ""
+            var lastTitle = ""
+            val deadline = System.currentTimeMillis() + 20_000
+            while (System.currentTimeMillis() < deadline) {
+                delay(1000)
+                lastTitle = wv.title.orEmpty()
+                val raw = suspendCancellableCoroutine<String?> { cont ->
+                    wv.evaluateJavascript(JAVDB_ACCOUNT_JS) { v ->
+                        if (cont.isActive) cont.resume(v)
+                    }
+                }
+                val json = try {
+                    val unquoted = JSONObject("{\"v\":$raw}").optString("v")
+                    JSONObject(unquoted)
+                } catch (e: Exception) { null }
+                if (json != null) {
+                    if (json.optBoolean("logged")) {
+                        logged = true
+                        detectedName = json.optString("name")
+                        break
+                    }
+                    // 停在登录页且有密码表单 = 未登录，快速判定
+                    val curUrl = wv.url.orEmpty()
+                    if ((curUrl.contains("/auth/signin") || curUrl.contains("/login")) &&
+                        System.currentTimeMillis() > deadline - 16_000
+                    ) {
+                        logged = false
+                        break
+                    }
+                    // 页面已加载（标题非空且非验证页）仍未登录才判定未登录
+                    if (lastTitle.isNotBlank() &&
+                        !lastTitle.contains("moment", ignoreCase = true) &&
+                        System.currentTimeMillis() > deadline - 12_000
+                    ) {
+                        logged = false
+                        break
+                    }
+                }
+            }
+            detecting = false
+            when (logged) {
+                true -> {
+                    if (detectedName.isNotBlank()) {
+                        JavDbAccountStore.save(context, detectedName)
+                        accountName = detectedName
+                    }
+                    CookieManager.getInstance().flush()
+                    status = if (accountName.isNotBlank())
+                        "JavDB 已登录账号：$accountName" else "JavDB 已登录（未提取到账号名）"
+                }
+                false -> {
+                    status = "JavDB 未登录，请点「登录 JavDB」在官网登录"
+                    if (accountName.isNotBlank()) {
+                        JavDbAccountStore.clear(context)
+                        accountName = ""
+                    }
+                }
+                null -> status = "JavDB 登录状态检测超时（可能卡验证），请稍后重试或打开网页版确认"
+            }
+            AppLog.info(
+                "JavDB",
+                "账号登录检测结束 logged=$logged name=${detectedName.ifBlank { accountName }} title=$lastTitle"
+            )
+            Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun syncFavorites() {
         if (syncing) return
         val wv = syncWebViewRef[0] ?: runCatching {
@@ -1310,8 +1404,8 @@ private fun JavDbAccountSection() {
     // 登录弹窗打开时轮询检测：登录成功保存账号名、自动关弹窗并同步收藏
     LaunchedEffect(showLogin) {
         if (!showLogin) return@LaunchedEffect
-        repeat(120) {
-            delay(1500)
+        repeat(240) {
+            delay(700)
             val wv = loginWebViewRef ?: return@repeat
             wv.evaluateJavascript(FORCE_LIGHT_JS, null)
             val raw = suspendCancellableCoroutine<String?> { cont ->
@@ -1366,6 +1460,10 @@ private fun JavDbAccountSection() {
             Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassChip(text = "登录 JavDB", selected = true, onClick = { showLogin = true })
+                GlassChip(
+                    text = if (detecting) "检测中…" else "检测登录状态",
+                    onClick = { detectLogin() }
+                )
                 GlassChip(
                     text = if (syncing) "同步中…" else "同步官方收藏",
                     onClick = { syncFavorites() }
@@ -1427,6 +1525,10 @@ private fun JavDbAccountSection() {
                         WebView(ctx.lightModeContext()).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            // UA 与真机 WebView 内核对齐，避免 CF 指纹核对卡登录
+                            // （借鉴 AvPlay 策略：原生 API 登录快，本站不复制其
+                            // 签名代码，改直达官网独立登录页 /auth/signin）
+                            settings.userAgentString = alignedWebViewUa(ctx)
                             // 深色模式 forceDark 把登录页压成黑屏：强制亮色
                             forceLightRendering()
                             CookieManager.getInstance().setAcceptCookie(true)
@@ -1436,16 +1538,31 @@ private fun JavDbAccountSection() {
                                     view: WebView?, pageUrl: String?,
                                     favicon: android.graphics.Bitmap?
                                 ) {
+                                    AppLog.info("JavDB", "登录页开始加载 url=$pageUrl")
                                     view?.evaluateJavascript(FORCE_LIGHT_JS, null)
                                 }
                                 override fun onPageFinished(
                                     view: WebView?, pageUrl: String?
                                 ) {
+                                    AppLog.info("JavDB", "登录页加载完成 url=$pageUrl title=${view?.title}")
                                     view?.evaluateJavascript(FORCE_LIGHT_JS, null)
+                                }
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: android.webkit.WebResourceRequest?,
+                                    errorResponse: android.webkit.WebResourceResponse?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        AppLog.warn(
+                                            "JavDB",
+                                            "登录主框架 HTTP ${errorResponse?.statusCode} url=${request.url}"
+                                        )
+                                    }
+                                    super.onReceivedHttpError(view, request, errorResponse)
                                 }
                             }
                             loginWebViewRef = this
-                            loadUrl("https://javdb.com/login")
+                            loadUrl("https://javdb.com/auth/signin")
                         }
                     },
                     modifier = Modifier.fillMaxWidth().weight(1f)
@@ -1482,9 +1599,14 @@ private val JAVDB_FAV_JS = """
 @Composable
 private fun AppLogSection() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showLog by remember { mutableStateOf(false) }
     var onlyErrors by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    // 全站运行状态检测（v1.3.4）：逐站结果显示并写入日志可导出
+    var checking by remember { mutableStateOf(false) }
+    var checkProgress by remember { mutableStateOf("") }
+    var siteResults by remember { mutableStateOf<List<SiteStatusResult>>(emptyList()) }
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -1504,6 +1626,58 @@ private fun AppLogSection() {
                     AppLog.clear(); refreshKey++
                     Toast.makeText(context, "日志已清空", Toast.LENGTH_SHORT).show()
                 })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassChip(
+                    text = if (checking) "检测中 $checkProgress" else "检测全部站点状态",
+                    selected = true,
+                    onClick = {
+                        if (!checking) {
+                            checking = true
+                            siteResults = emptyList()
+                            scope.launch {
+                                val results = SiteStatusChecker.checkAll { done, total, latest ->
+                                    checkProgress = "$done/$total"
+                                    siteResults = siteResults + latest
+                                }
+                                siteResults = results
+                                checking = false
+                                checkProgress = ""
+                                val ok = results.count { it.state == "正常" }
+                                val cf = results.count { it.state == "验证拦截" }
+                                Toast.makeText(
+                                    context,
+                                    "检测完成：正常 $ok，验证拦截 $cf，异常 ${results.size - ok - cf}（已写入日志）",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                )
+            }
+            if (siteResults.isNotEmpty()) {
+                val ok = siteResults.count { it.state == "正常" }
+                val cf = siteResults.count { it.state == "验证拦截" }
+                Text(
+                    text = "站点状态：正常 $ok · 验证拦截(CF，走WebView) $cf · " +
+                        "异常 ${siteResults.size - ok - cf} · 共 ${siteResults.size} 站" +
+                        "（JavDB 登录状态见上方账号区检测）",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    siteResults.forEach { r ->
+                        Text(
+                            text = (if (r.state == "正常") "🟢 " else if (r.state == "验证拦截") "🟡 " else "🔴 ") + r.line(),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
         }
     }

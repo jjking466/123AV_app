@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import kotlin.coroutines.resume
 
@@ -157,7 +158,8 @@ private fun prefetchMissAvCovers(context: Context, videos: List<Video>) {
 @SuppressLint("SetJavaScriptEnabled")
 private fun createMissAvWebView(
     context: Context,
-    onStream: (String) -> Unit
+    onStream: (String) -> Unit,
+    onMainFrameBlocked: () -> Unit = {}
 ): WebView = WebView(context).apply {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
@@ -187,12 +189,28 @@ private fun createMissAvWebView(
             super.onPageFinished(view, url)
         }
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-            AppLog.warn("MissAV", "onReceivedError main=${request?.isForMainFrame} code=${error?.errorCode} desc=${error?.description} url=${request?.url}")
+            // v1.3.4：用户回传日志全是 main=false 的广告/预览子资源错误
+            // （greentrafsa ERR_CONNECTION_CLOSED、storagexhd 预览 mp4
+            // ERR_FAILED），主页面其实已加载。子资源错误降为 debug 且
+            // 不记 query，避免刷屏掩盖真正的轮询/主框架信息。
+            val u = request?.url
+            val where = if (u == null) "" else "${u.scheme}://${u.host}${u.path}"
+            if (request?.isForMainFrame == true) {
+                AppLog.warn("MissAV", "onReceivedError main=true code=${error?.errorCode} desc=${error?.description} url=$where")
+                // 主框架连接关闭：多为 CF challenge 过程被断开
+                view?.post { onMainFrameBlocked() }
+            } else {
+                AppLog.debug("MissAV", "子资源错误 code=${error?.errorCode} url=$where")
+            }
             super.onReceivedError(view, request, error)
         }
         override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
             if (request?.isForMainFrame == true) {
                 AppLog.warn("MissAV", "onReceivedHttpError main=true status=${errorResponse?.statusCode} url=${request.url}")
+                // 主框架 403/503 = Cloudflare challenge 未通过
+                if (errorResponse?.statusCode == 403 || errorResponse?.statusCode == 503) {
+                    view?.post { onMainFrameBlocked() }
+                }
             }
             super.onReceivedHttpError(view, request, errorResponse)
         }
@@ -203,6 +221,22 @@ private fun createMissAvWebView(
             val url = request?.url?.toString().orEmpty()
             if (url.contains(".m3u8")) {
                 view?.post { onStream(url) }
+                return super.shouldInterceptRequest(view, request)
+            }
+            // v1.3.4 窄拦截（日志实锤）：只挡广告域名与预览视频文件。
+            // 主页面已加载、广告 iframe/预览 mp4 却反复连接失败占满
+            // 连接与渲染，提取轮询凑不满条数。不挡图片/脚本/样式/
+            // CF 资源，避免重演 v1.2.8 全量拦截卡验证的回归。
+            val host = request?.url?.host.orEmpty().lowercase()
+            val path = request?.url?.path.orEmpty().lowercase()
+            val isAdHost = host.endsWith("greentrafsa.com") ||
+                host.endsWith("storagexhd.com")
+            val isPreviewMedia = path.endsWith(".mp4") || path.endsWith(".webm")
+            if (request?.isForMainFrame != true && (isAdHost || isPreviewMedia)) {
+                return WebResourceResponse(
+                    "text/plain", "utf-8", 204, "No Content",
+                    emptyMap(), ByteArrayInputStream(ByteArray(0))
+                )
             }
             return super.shouldInterceptRequest(view, request)
         }
@@ -218,7 +252,7 @@ private val LIST_JS = """
   var anchors=document.querySelectorAll('a[href]');
   for(var i=0;i<anchors.length;i++){
     var a=anchors[i];
-    var m=(a.href||'').match(/missav\.[a-z]+\/cn\/([a-z0-9][a-z0-9\-_]*)\/?(\?.*)?$/i);
+    var m=(a.href||'').match(/missav\.[a-z]+\/cn\/([a-z0-9][a-z0-9\-_.]*)\/?([?#].*)?$/i);
     if(!m) continue;
     var code=m[1].toLowerCase();
     if(skip[code]||seen[code]) continue;
@@ -235,6 +269,22 @@ private val LIST_JS = """
     seen[code]=1;
     out.push({code:code,title:title,thumb:thumb,duration:dm?dm[0]:'',href:a.href});
     if(out.length>=60) break;
+  }
+  // v1.3.4 兜底：主页面已加载（广告/预览子资源都在跑）但锚点
+  // 提取凑不满时，从封面图地址 fourhoi.com/{code}/cover 反推条目，
+  // 避免页面明明出来了却一直转圈判失败。
+  if(out.length<4){
+    var imgs=document.querySelectorAll('img');
+    for(var k=0;k<imgs.length&&out.length<60;k++){
+      var im=imgs[k];
+      var src=im.getAttribute('data-src')||im.getAttribute('data-original')||im.src||'';
+      var cm=src.match(/(?:fourhoi(?:\.mrstcdn\.store)?\.com|surrit\.com|nineyu\.com)\/([a-z0-9][a-z0-9\-_.]*)\//i);
+      if(!cm) continue;
+      var ccode=cm[1].toLowerCase();
+      if(skip[ccode]||seen[ccode]) continue;
+      seen[ccode]=1;
+      out.push({code:ccode,title:(im.alt||'').trim()||ccode.toUpperCase(),thumb:src,duration:'',href:location.origin+'/cn/'+ccode});
+    }
   }
   var maxPage=1;
   var pageLinks=document.querySelectorAll('a[href*="page="]');
@@ -312,9 +362,9 @@ suspend fun resolveMissAvFavorite(context: Context, video: Video): FavoritePlayb
     val detailUrl = "$MISSAV_BASE/cn/$code"
     return withContext(Dispatchers.Main) {
         var intercepted: String? = null
-        val wv = createMissAvWebView(context) { url ->
+        val wv = createMissAvWebView(context, onStream = { url ->
             if (!url.contains("preview", ignoreCase = true)) intercepted = url
-        }
+        })
         try {
             wv.measure(
                 android.view.View.MeasureSpec.makeMeasureSpec(360, android.view.View.MeasureSpec.EXACTLY),
@@ -405,6 +455,10 @@ fun MissAvNativeScreen() {
     var searchQuery by remember { mutableStateOf("") }
     var searchKeyword by remember { mutableStateOf<String?>(null) }
     var resolvingTitle by remember { mutableStateOf<String?>(null) }
+    // v1.3.4：主框架 403/CF challenge 连接关闭时切全屏可见完成验证
+    var verifyVisible by remember { mutableStateOf(false) }
+    var verifyDismissed by remember { mutableStateOf(false) }
+    var mainFrameBlocked by remember { mutableStateOf(false) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
     var preloadJob by remember { mutableStateOf<Job?>(null) }
     val gridState = rememberLazyGridState()
@@ -453,7 +507,7 @@ fun MissAvNativeScreen() {
         preloadJob?.cancel()
         preloadJob = scope.launch {
             delay(600)
-            val wv = createMissAvWebView(context) { }
+            val wv = createMissAvWebView(context, onStream = {})
             try {
                 wv.loadUrl(nextUrl)
                 val deadline = System.currentTimeMillis() + 25_000
@@ -500,14 +554,23 @@ fun MissAvNativeScreen() {
             errorText = null
             statusText = "正在通过站点验证并加载…"
             interceptedStream = null
+            verifyVisible = false
+            verifyDismissed = false
+            mainFrameBlocked = false
             val startedAt = System.currentTimeMillis()
             AppLog.info("MissAV", "loadList 开始 url=${listUrl()} category=${category.name} page=$page search=$searchKeyword")
             wv.loadUrl(listUrl())
-            // 沿用 v1.2.5：900ms 轮询、40 秒超时、隐藏 WebView 不切可见
-            val deadline = System.currentTimeMillis() + 40_000
+            // 沿用 v1.2.5：900ms 轮询、40 秒超时；切可见验证时延长到 90 秒
+            var deadline = System.currentTimeMillis() + 40_000
+            var clearanceCleared = false
             var result: JSONObject? = null
             var poll = 0
             var lastJson: JSONObject? = null
+            // v1.3.4：记录条数最多的一轮。页面已加载但条目凑不满 4 时
+            // 不再等满 40 秒判失败，稳定后先出已提取到的列表。
+            var bestJson: JSONObject? = null
+            var bestCount = 0
+            var stablePolls = 0
             while (System.currentTimeMillis() < deadline) {
                 delay(900)
                 poll++
@@ -515,21 +578,79 @@ fun MissAvNativeScreen() {
                 val json = unwrapJsJson(raw)
                 if (json == null) {
                     AppLog.warn("MissAV", "loadList 轮询#$poll eval无结果 raw=${raw?.take(120)} elapsed=${System.currentTimeMillis()-startedAt}ms wvUrl=${wv.url} wvTitle=${wv.title}")
+                    if (mainFrameBlocked && !verifyDismissed &&
+                        System.currentTimeMillis() - startedAt > 6_000
+                    ) {
+                        if (!verifyVisible) {
+                            verifyVisible = true
+                            deadline = startedAt + 90_000
+                            AppLog.info("MissAV", "主框架被拦，切全屏可见完成验证")
+                        }
+                        statusText = "请在页面中完成验证，完成后自动加载…"
+                    }
                     continue
                 }
                 lastJson = json
                 val items = json.optJSONArray("items")
                 AppLog.info("MissAV", "loadList 轮询#$poll items=${items?.length() ?: 0} challenge=${json.optBoolean("challenge")} title=${json.optString("title").take(80)} url=${json.optString("url")} anchors=${json.optInt("anchors")} bodyLen=${json.optInt("bodyLen")} htmlLen=${json.optInt("htmlLen")} ready=${json.optString("ready")} elapsed=${System.currentTimeMillis()-startedAt}ms")
-                if (items != null && items.length() >= 4) {
+                val count = items?.length() ?: 0
+                if (count > bestCount) {
+                    bestCount = count
+                    bestJson = json
+                    stablePolls = 0
+                } else if (count == bestCount && count > 0) {
+                    stablePolls++
+                }
+                if (count >= 4) {
                     result = json
                     break
                 }
+                // 触发懒加载：每 4 轮滚一下隐藏 WebView，让下方卡片进 DOM
+                if (poll % 4 == 0) {
+                    wv.evalJs("window.scrollBy(0,1200);'ok'")
+                }
+                // 已等 15 秒且条数稳定 3 轮：先出列表，不判失败
+                if (bestCount in 1..3 && stablePolls >= 3 &&
+                    System.currentTimeMillis() - startedAt > 15_000
+                ) {
+                    AppLog.info("MissAV", "loadList 条目较少先出列表 count=$bestCount")
+                    result = bestJson
+                    break
+                }
                 val title = json.optString("title")
-                if (title.contains("moment", ignoreCase = true) || json.optBoolean("challenge")) {
-                    statusText = "正在通过站点验证，请稍候…"
+                val challenged = title.contains("moment", ignoreCase = true) ||
+                    json.optBoolean("challenge") || mainFrameBlocked
+                if (challenged) {
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    // 失效的 cf_clearance 会让 challenge 反复连接关闭：
+                    // 先清掉该域 clearance 重载一次，再切可见手动验证。
+                    if (!clearanceCleared && elapsed > 10_000 && !verifyVisible) {
+                        clearanceCleared = true
+                        AppLog.info("MissAV", "challenge 持续，清 cf_clearance 后重载")
+                        runCatching {
+                            CookieManager.getInstance().setCookie(
+                                MISSAV_BASE,
+                                "cf_clearance=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; Domain=.missav.ws"
+                            )
+                            CookieManager.getInstance().flush()
+                        }
+                        mainFrameBlocked = false
+                        wv.loadUrl(listUrl())
+                    } else if (!verifyDismissed && elapsed > 6_000) {
+                        if (!verifyVisible) {
+                            verifyVisible = true
+                            deadline = startedAt + 90_000
+                            AppLog.info("MissAV", "CF challenge 未通过，切全屏可见完成验证")
+                        }
+                        statusText = "请在页面中完成验证，完成后自动加载…"
+                    } else {
+                        statusText = "正在通过站点验证，请稍候…"
+                    }
                 }
             }
-            AppLog.info("MissAV", "loadList 结束 success=${result != null} polls=$poll elapsed=${System.currentTimeMillis()-startedAt}ms lastTitle=${lastJson?.optString("title")} lastUrl=${lastJson?.optString("url")} challenge=${lastJson?.optBoolean("challenge")}")
+            verifyVisible = false
+            if (result == null && bestCount > 0) result = bestJson
+            AppLog.info("MissAV", "loadList 结束 success=${result != null} bestCount=$bestCount polls=$poll elapsed=${System.currentTimeMillis()-startedAt}ms lastTitle=${lastJson?.optString("title")} lastUrl=${lastJson?.optString("url")} challenge=${lastJson?.optBoolean("challenge")}")
             if (result == null) {
                 isLoading = false
                 if (videos.isEmpty()) {
@@ -704,16 +825,49 @@ fun MissAvNativeScreen() {
             // 隐藏 WebView：过 Cloudflare 验证并供 JS 提取（共享 Cookie 会话）
             AndroidView(
                 factory = { ctx ->
-                    createMissAvWebView(ctx) { url ->
-                        if (interceptedStream == null) interceptedStream = url
-                    }.also { webView = it }
+                    createMissAvWebView(
+                        ctx,
+                        onStream = { url ->
+                            if (interceptedStream == null) interceptedStream = url
+                        },
+                        onMainFrameBlocked = { mainFrameBlocked = true }
+                    ).also { webView = it }
                 },
-                // 沿用 v1.2.5：1dp 过不了 CF 验证，给真实视口藏在内容下
-                modifier = Modifier
-                    .size(width = 360.dp, height = 640.dp)
-                    .alpha(0.01f)
-                    .align(Alignment.TopStart)
+                // 沿用 v1.2.5：真实视口藏在内容下；CF 验证卡住时
+                // 切全屏可见让用户完成验证，完成后自动隐藏继续提取
+                modifier = if (verifyVisible) {
+                    Modifier.fillMaxSize().zIndex(5f)
+                } else {
+                    Modifier
+                        .size(width = 360.dp, height = 640.dp)
+                        .alpha(0.01f)
+                        .align(Alignment.TopStart)
+                }
             )
+            if (verifyVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(6f)
+                        .background(Color(0xE61F2937))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "请完成页面验证，完成后自动加载",
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "关闭",
+                        color = Color(0xFF93C5FD),
+                        modifier = Modifier.clickable {
+                            verifyVisible = false
+                            verifyDismissed = true
+                        }
+                    )
+                }
+            }
 
             LaunchedEffect(webView) {
                 if (webView != null && videos.isEmpty()) loadList()
