@@ -252,7 +252,7 @@ private val LIST_JS = """
   var anchors=document.querySelectorAll('a[href]');
   for(var i=0;i<anchors.length;i++){
     var a=anchors[i];
-    var m=(a.href||'').match(/missav\.[a-z]+\/cn\/([a-z0-9][a-z0-9\-_.]*)\/?([?#].*)?$/i);
+    var m=(a.href||'').match(/missav\.[a-z]+\/(?:dm\d+\/)?cn\/([a-z0-9][a-z0-9\-_.]*)\/?([?#].*)?$/i);
     if(!m) continue;
     var code=m[1].toLowerCase();
     if(skip[code]||seen[code]) continue;
@@ -278,7 +278,7 @@ private val LIST_JS = """
     for(var k=0;k<imgs.length&&out.length<60;k++){
       var im=imgs[k];
       var src=im.getAttribute('data-src')||im.getAttribute('data-original')||im.src||'';
-      var cm=src.match(/(?:fourhoi(?:\.mrstcdn\.store)?\.com|surrit\.com|nineyu\.com)\/([a-z0-9][a-z0-9\-_.]*)\//i);
+      var cm=src.match(/(?:fourhoi\.com|fourhoi\.mrstcdn\.store|surrit\.com|nineyu\.com)\/([a-z0-9][a-z0-9\-_.]*)\//i);
       if(!cm) continue;
       var ccode=cm[1].toLowerCase();
       if(skip[ccode]||seen[ccode]) continue;
@@ -434,7 +434,6 @@ fun MissAvNativeScreen() {
         return
     }
 
-    var webView by remember { mutableStateOf<WebView?>(null) }
     var interceptedStream by remember { mutableStateOf<String?>(null) }
     var category by remember {
         val pending = MissAvCategoryTrigger.consume()
@@ -460,10 +459,30 @@ fun MissAvNativeScreen() {
     var verifyDismissed by remember { mutableStateOf(false) }
     var mainFrameBlocked by remember { mutableStateOf(false) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
+    var activeLoadKey by remember { mutableStateOf<String?>(null) }
     var preloadJob by remember { mutableStateOf<Job?>(null) }
     val gridState = rememberLazyGridState()
     // 全站统一翻页：已加载页缓存，翻回/跳页命中秒开；总页数不回退
     val pageCache = remember { mutableMapOf<String, Pair<List<Video>, Int>>() }
+    // v1.3.5 单 WebView 复用：重组不再新建 WebView（真机日志曾反复创建，
+    // 每次都打断正在进行的提取）。离开页面时销毁。
+    val webView = remember {
+        createMissAvWebView(
+            context,
+            onStream = { url ->
+                if (interceptedStream == null) interceptedStream = url
+            },
+            onMainFrameBlocked = { mainFrameBlocked = true }
+        )
+    }
+    DisposableEffect(webView) {
+        onDispose {
+            loadJob?.cancel()
+            preloadJob?.cancel()
+            runCatching { webView.stopLoading() }
+            runCatching { webView.destroy() }
+        }
+    }
 
     fun listUrlFor(targetPage: Int): String {
         val base = if (searchKeyword != null) {
@@ -533,7 +552,15 @@ fun MissAvNativeScreen() {
         }
     }
 
-    fun loadList() {
+    fun loadList(force: Boolean = false) {
+        // v1.3.5 防重复重启：真机日志 loadList 在 10 秒内被反复触发，
+        // 每次都取消上一次提取，页面明明加载完成列表却始终出不来。
+        // 同一 URL 加载中直接忽略（重试按钮传 force=true）。
+        val key = listUrl()
+        if (!force && loadJob?.isActive == true && activeLoadKey == key) {
+            AppLog.info("MissAV", "loadList 已在加载同一 URL，忽略重复触发 url=$key")
+            return
+        }
         preloadJob?.cancel()
         val cacheHit = pageCache[listUrl()]
         if (cacheHit != null) {
@@ -546,8 +573,9 @@ fun MissAvNativeScreen() {
             preloadNextPage()
             return
         }
-        val wv = webView ?: return
+        val wv = webView
         loadJob?.cancel()
+        activeLoadKey = key
         loadJob = scope.launch {
             runCatching { gridState.scrollToItem(0) }
             isLoading = true
@@ -572,7 +600,7 @@ fun MissAvNativeScreen() {
             var bestCount = 0
             var stablePolls = 0
             while (System.currentTimeMillis() < deadline) {
-                delay(900)
+                delay(450)
                 poll++
                 val raw = wv.evalJs(LIST_JS)
                 val json = unwrapJsJson(raw)
@@ -609,9 +637,9 @@ fun MissAvNativeScreen() {
                 if (poll % 4 == 0) {
                     wv.evalJs("window.scrollBy(0,1200);'ok'")
                 }
-                // 已等 15 秒且条数稳定 3 轮：先出列表，不判失败
+                // 已等 8 秒且条数稳定 3 轮：先出列表，不判失败
                 if (bestCount in 1..3 && stablePolls >= 3 &&
-                    System.currentTimeMillis() - startedAt > 15_000
+                    System.currentTimeMillis() - startedAt > 8_000
                 ) {
                     AppLog.info("MissAV", "loadList 条目较少先出列表 count=$bestCount")
                     result = bestJson
@@ -671,7 +699,7 @@ fun MissAvNativeScreen() {
     }
 
     fun openDetail(video: Video) {
-        val wv = webView ?: return
+        val wv = webView
         if (resolvingTitle != null) return
         val code = video.id.removePrefix("missav_ws:")
         val detailUrl = "$MISSAV_BASE/cn/$code"
@@ -824,15 +852,7 @@ fun MissAvNativeScreen() {
         ) {
             // 隐藏 WebView：过 Cloudflare 验证并供 JS 提取（共享 Cookie 会话）
             AndroidView(
-                factory = { ctx ->
-                    createMissAvWebView(
-                        ctx,
-                        onStream = { url ->
-                            if (interceptedStream == null) interceptedStream = url
-                        },
-                        onMainFrameBlocked = { mainFrameBlocked = true }
-                    ).also { webView = it }
-                },
+                factory = { webView },
                 // 沿用 v1.2.5：真实视口藏在内容下；CF 验证卡住时
                 // 切全屏可见让用户完成验证，完成后自动隐藏继续提取
                 modifier = if (verifyVisible) {
@@ -870,7 +890,7 @@ fun MissAvNativeScreen() {
             }
 
             LaunchedEffect(webView) {
-                if (webView != null && videos.isEmpty()) loadList()
+                if (videos.isEmpty()) loadList()
             }
             DisposableEffect(Unit) {
                 onDispose { preloadJob?.cancel() }
@@ -975,7 +995,7 @@ fun MissAvNativeScreen() {
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         },
-                                        onClick = { loadList() }
+                                        onClick = { loadList(force = true) }
                                     )
                                     GlassChip(
                                         text = "打开网页版",

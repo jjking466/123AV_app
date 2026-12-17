@@ -149,7 +149,7 @@ val JAVDB_CONFIG = ExtSiteConfig(
         ExtCategory("FC2", "/fc2"),
     ),
     useWebViewExtract = true,
-    loginUrl = "https://javdb.com/auth/signin"
+    loginUrl = "https://javdb.com/"
 )
 
 val APLOVESOON_CONFIG = ExtSiteConfig(
