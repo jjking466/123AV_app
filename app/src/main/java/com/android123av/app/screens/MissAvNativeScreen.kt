@@ -68,7 +68,9 @@ import com.android123av.app.ui.glassCard
 import com.android123av.app.ui.glassCapsule
 import com.android123av.app.ui.glassCircle
 import com.android123av.app.ui.glassSurface
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -156,11 +158,9 @@ private fun createMissAvWebView(
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.mediaPlaybackRequiresUserGesture = false
-    settings.userAgentString = alignedWebViewUa(context)
-    settings.loadsImagesAutomatically = true
-    settings.blockNetworkImage = false
-    settings.javaScriptCanOpenWindowsAutomatically = true
-    CookieManager.getInstance().setAcceptCookie(true)
+    // 沿用 v1.2.5 设置（用户要求）：写死 Chrome/131 Pixel 8 UA，
+    // 不加图片/窗口等额外开关，该版真机秒加载
+    settings.userAgentString = MISSAV_UA
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     webChromeClient = WebChromeClient()
     webViewClient = object : WebViewClient() {
@@ -270,6 +270,75 @@ private fun unwrapJsJson(raw: String?): JSONObject? {
     }
 }
 
+/**
+ * MissAV 收藏点按播放：收藏只存 missav_ws:番号，离屏 WebView 回详情页
+ * 重新提取播放流（共享 Cookie 过验证），不再直接判播放失败。
+ */
+suspend fun resolveMissAvFavorite(context: Context, video: Video): FavoritePlayback? {
+    val code = video.id.removePrefix("missav_ws:")
+    if (code.isBlank()) return null
+    val detailUrl = "$MISSAV_BASE/cn/$code"
+    return withContext(Dispatchers.Main) {
+        var intercepted: String? = null
+        val wv = createMissAvWebView(context) { url ->
+            if (!url.contains("preview", ignoreCase = true)) intercepted = url
+        }
+        try {
+            wv.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(360, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(640, android.view.View.MeasureSpec.EXACTLY)
+            )
+            wv.layout(0, 0, 360, 640)
+            wv.loadUrl(detailUrl)
+            val deadline = System.currentTimeMillis() + 30_000
+            var detail: JSONObject? = null
+            var stream: String? = null
+            while (System.currentTimeMillis() < deadline) {
+                delay(900)
+                val json = unwrapJsJson(wv.evalJs(DETAIL_JS))
+                if (json != null) {
+                    detail = json
+                    val streams = json.optJSONArray("streams")
+                    if (streams != null && streams.length() > 0) {
+                        stream = streams.optString(0).takeIf { it.isNotBlank() }
+                    }
+                }
+                if (stream.isNullOrBlank()) stream = intercepted
+                if (!stream.isNullOrBlank()) break
+            }
+            runCatching { CookieManager.getInstance().flush() }
+            val found = stream?.takeIf { it.isNotBlank() } ?: return@withContext null
+            val genres = detail?.optJSONArray("genres")?.let { arr ->
+                (0 until arr.length()).mapNotNull {
+                    arr.optString(it).takeIf { s -> s.isNotBlank() }
+                }
+            } ?: emptyList()
+            val actresses = detail?.optJSONArray("actresses")?.let { arr ->
+                (0 until arr.length()).mapNotNull {
+                    arr.optString(it).takeIf { s -> s.isNotBlank() }
+                }
+            } ?: emptyList()
+            FavoritePlayback(
+                stream = found,
+                referer = detailUrl,
+                details = VideoDetails(
+                    code = code.uppercase(),
+                    releaseDate = detail?.optString("releaseDate") ?: "",
+                    duration = detail?.optString("duration") ?: video.duration,
+                    performer = actresses.joinToString("、"),
+                    maker = detail?.optString("maker") ?: "",
+                    genres = genres
+                )
+            )
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { wv.stopLoading() }
+            runCatching { wv.destroy() }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -304,9 +373,6 @@ fun MissAvNativeScreen() {
     var searchKeyword by remember { mutableStateOf<String?>(null) }
     var resolvingTitle by remember { mutableStateOf<String?>(null) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
-    // CF 验证卡住时把隐藏 WebView 切全屏可见，用户完成验证后自动继续提取
-    var verifyVisible by remember { mutableStateOf(false) }
-    var verifyDismissed by remember { mutableStateOf(false) }
     var preloadJob by remember { mutableStateOf<Job?>(null) }
     val gridState = rememberLazyGridState()
     // 全站统一翻页：已加载页缓存，翻回/跳页命中秒开；总页数不回退
@@ -401,42 +467,23 @@ fun MissAvNativeScreen() {
             errorText = null
             statusText = "正在通过站点验证并加载…"
             interceptedStream = null
-            verifyDismissed = false
-            verifyVisible = false
             wv.loadUrl(listUrl())
-            val startAt = System.currentTimeMillis()
-            var deadline = startAt + 60_000
+            // 沿用 v1.2.5：900ms 轮询、40 秒超时、隐藏 WebView 不切可见
+            val deadline = System.currentTimeMillis() + 40_000
             var result: JSONObject? = null
-            var verifyShownAt = 0L
             while (System.currentTimeMillis() < deadline) {
-                delay(600)
-                val elapsed = System.currentTimeMillis() - startAt
-                val json = unwrapJsJson(wv.evalJs(LIST_JS))
-                val items = json?.optJSONArray("items")
+                delay(900)
+                val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
+                val items = json.optJSONArray("items")
                 if (items != null && items.length() >= 4) {
                     result = json
                     break
                 }
-                // v1.3.1：切可见不再只认标题含 moment（真机 v1.3.0 验证页
-                // 始终不弹、只剩转圈）。无条目超 6 秒无条件切全屏可见，
-                // 让用户完成验证；JS 返回空也走这里，不再 continue 跳过计时。
-                // 也不再自动重载：重载会重置 CF 验证、越刷越卡。
-                if (elapsed > 6_000 && !verifyDismissed) {
-                    if (!verifyVisible) {
-                        verifyVisible = true
-                        verifyShownAt = System.currentTimeMillis()
-                        // 给手动完成验证留足时间
-                        deadline = maxOf(deadline, verifyShownAt + 90_000)
-                    }
-                    statusText = "请在页面中完成验证，完成后自动加载…"
-                } else if (json?.optBoolean("challenge") == true ||
-                    json?.optString("title")?.contains("moment", ignoreCase = true) == true
-                ) {
+                val title = json.optString("title")
+                if (title.contains("moment", ignoreCase = true)) {
                     statusText = "正在通过站点验证，请稍候…"
                 }
             }
-            verifyVisible = false
-            runCatching { CookieManager.getInstance().flush() }
             if (result == null) {
                 isLoading = false
                 if (videos.isEmpty()) {
@@ -466,10 +513,8 @@ fun MissAvNativeScreen() {
         loadJob = scope.launch {
             resolvingTitle = video.title
             interceptedStream = null
-            verifyDismissed = false
             wv.loadUrl(detailUrl)
-            val detailStartAt = System.currentTimeMillis()
-            var deadline = detailStartAt + 30_000
+            val deadline = System.currentTimeMillis() + 30_000
             var detail: JSONObject? = null
             var stream: String? = null
             while (System.currentTimeMillis() < deadline) {
@@ -484,15 +529,7 @@ fun MissAvNativeScreen() {
                 }
                 if (stream == null) stream = interceptedStream
                 if (!stream.isNullOrBlank()) break
-                // 详情卡验证同样切可见，不再只等超时跳网页版
-                if (System.currentTimeMillis() - detailStartAt > 6_000 &&
-                    !verifyDismissed && !verifyVisible
-                ) {
-                    verifyVisible = true
-                    deadline = maxOf(deadline, System.currentTimeMillis() + 90_000)
-                }
             }
-            verifyVisible = false
             resolvingTitle = null
             if (stream.isNullOrBlank()) {
                 Toast.makeText(
@@ -622,33 +659,12 @@ fun MissAvNativeScreen() {
                         if (interceptedStream == null) interceptedStream = url
                     }.also { webView = it }
                 },
-                // 1dp 过不了 CF 验证，给真实视口藏在内容下；
-                // 验证卡住时切全屏可见让用户手动完成，完成后自动加载
-                modifier = if (verifyVisible) {
-                    Modifier.fillMaxSize().alpha(1f).zIndex(2f)
-                } else {
-                    Modifier
-                        .size(width = 360.dp, height = 640.dp)
-                        .alpha(0.01f)
-                        .align(Alignment.TopStart)
-                }
+                // 沿用 v1.2.5：1dp 过不了 CF 验证，给真实视口藏在内容下
+                modifier = Modifier
+                    .size(width = 360.dp, height = 640.dp)
+                    .alpha(0.01f)
+                    .align(Alignment.TopStart)
             )
-            if (verifyVisible) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().zIndex(3f)
-                        .align(Alignment.TopCenter).padding(16.dp)
-                        .glassSurface(RoundedCornerShape(50))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "请完成页面验证，完成后自动加载",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    GlassChip(text = "关闭", onClick = { verifyVisible = false; verifyDismissed = true })
-                }
-            }
 
             LaunchedEffect(webView) {
                 if (webView != null && videos.isEmpty()) loadList()

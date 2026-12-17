@@ -60,6 +60,7 @@ import com.android123av.app.models.VideoDetails
 import com.android123av.app.network.fetchM3u8UrlWithWebView
 import com.android123av.app.network.fetchDirectVideoUrl
 import com.android123av.app.network.getStreamReferer
+import com.android123av.app.network.setStreamReferer
 import com.android123av.app.network.USER_AGENT
 import com.android123av.app.network.fetchVideoDetails
 import com.android123av.app.network.fetchAllVideoParts
@@ -472,12 +473,25 @@ fun VideoPlayerScreen(
         
         coroutineScope.launch {
             try {
+                // 外站/MissAV 收藏只存 ID 不存流（token 会过期）：回对应站点
+                // 详情重新解析。旧逻辑直接判失败，收藏点进去必然播放失败。
+                val favoritePlaybackDeferred = async {
+                    if (video.id.contains(":") && video.videoUrl.isNullOrBlank()) {
+                        runCatching { resolveFavoritePlayback(context, video) }.getOrNull()
+                    } else null
+                }
                 val videoUrlDeferred = async {
                     val cachedUrl = video.videoUrl
                     if (video.id.contains(":") && cachedUrl.isNullOrBlank()) {
-                        // MissAV 收藏条目不存播放流（token 会过期），需从 MissAV 页重新解析
-                        Log.e("VideoPlayer", "MissAV 条目需从 MissAV 页面打开播放")
-                        null
+                        val resolved = favoritePlaybackDeferred.await()
+                        if (resolved != null) {
+                            setStreamReferer(resolved.referer)
+                            Log.d(TAG, "✅ 收藏条目重新解析到播放流")
+                            resolved.stream
+                        } else {
+                            Log.e("VideoPlayer", "❌ 收藏条目重新解析播放流失败")
+                            null
+                        }
                     } else if (!cachedUrl.isNullOrBlank()) {
                         Log.d(TAG, "✅ 使用缓存视频URL: $cachedUrl")
                         cachedUrl
@@ -496,9 +510,10 @@ fun VideoPlayerScreen(
                 }
                 
                 val detailsDeferred = async {
-                    // MissAV 详情已在原生页提取传入，不走 123AV 接口
-                    video.details ?: if (video.id.contains(":")) null
-                    else fetchVideoDetails(video.id)
+                    // 外站详情已在原生页提取传入；收藏条目用重新解析的详情
+                    video.details ?: if (video.id.contains(":")) {
+                        favoritePlaybackDeferred.await()?.details
+                    } else fetchVideoDetails(video.id)
                 }
                 
                 val partsDeferred = async {
@@ -568,7 +583,7 @@ fun VideoPlayerScreen(
                         VideoSessionCache.put(videoIdValue, videoUrl = videoUrl)
                     } else {
                         errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                         Log.e("VideoPlayer", "❌ 视频部分中也没有可用的URL")
                     }
@@ -781,7 +796,11 @@ fun VideoPlayerScreen(
                     videoUrl = null
                     coroutineScope.launch {
                         try {
-                            videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
+                            videoUrl = if (video.id.contains(":")) {
+                                // 收藏重试同样回站点重新解析
+                                resolveFavoritePlayback(context, video)
+                                    ?.also { setStreamReferer(it.referer) }?.stream
+                            } else improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                             if (videoUrl == null) {
                                 Log.d(TAG, "⚠️ 使用改进方法获取失败，尝试从视频部分获取")
                                 val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
@@ -790,7 +809,7 @@ fun VideoPlayerScreen(
                                     Log.d(TAG, "✅ 从视频部分获取到URL: $videoUrl")
                                 } else {
                                     errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                     Log.e("VideoPlayer", "❌ 视频部分中也没有可用的URL")
                                 }
@@ -888,14 +907,18 @@ fun VideoPlayerScreen(
                                                             isLoading = false
                                                         }
                                                     } else if (video != null) {
-                                                        videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
+                                                        videoUrl = if (video.id.contains(":")) {
+                                // 收藏重试同样回站点重新解析
+                                resolveFavoritePlayback(context, video)
+                                    ?.also { setStreamReferer(it.referer) }?.stream
+                            } else improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                                                         if (videoUrl == null) {
                                                             val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
                                                             if (firstPartWithUrl != null) {
                                                                 videoUrl = firstPartWithUrl.url
                                                             } else {
                                                                 errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                                 isLoading = false
                                                                 return@launch
@@ -1069,14 +1092,18 @@ fun VideoPlayerScreen(
                                                                     isLoading = false
                                                                 }
                                                             } else if (video != null) {
-                                                                videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
+                                                                videoUrl = if (video.id.contains(":")) {
+                                // 收藏重试同样回站点重新解析
+                                resolveFavoritePlayback(context, video)
+                                    ?.also { setStreamReferer(it.referer) }?.stream
+                            } else improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                                                                 if (videoUrl == null) {
                                                                     val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
                                                                     if (firstPartWithUrl != null) {
                                                                         videoUrl = firstPartWithUrl.url
                                                                     } else {
                                                                         errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                                         isLoading = false
                                                                         return@launch
@@ -1222,7 +1249,7 @@ fun VideoPlayerScreen(
                                                             exoPlayer = null
                                                         } else {
                                                             errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                         }
                                                         isLoading = false
@@ -1359,14 +1386,18 @@ fun VideoPlayerScreen(
                                                                     isLoading = false
                                                                 }
                                                             } else if (video != null) {
-                                                                videoUrl = improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
+                                                                videoUrl = if (video.id.contains(":")) {
+                                // 收藏重试同样回站点重新解析
+                                resolveFavoritePlayback(context, video)
+                                    ?.also { setStreamReferer(it.referer) }?.stream
+                            } else improvedFetchVideoUrl(context, video, partIndex = selectedPartIndex)
                                                                 if (videoUrl == null) {
                                                                     val firstPartWithUrl = videoParts.firstOrNull { !it.url.isNullOrBlank() }
                                                                     if (firstPartWithUrl != null) {
                                                                         videoUrl = firstPartWithUrl.url
                                                                     } else {
                                                                         errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                                         isLoading = false
                                                                         return@launch
@@ -1506,7 +1537,7 @@ fun VideoPlayerScreen(
                                                         exoPlayer = null
                                                     } else {
                                                         errorMessage = if (video.id.contains(":"))
-                            "该站点播放地址需重新解析，请从对应站点页面打开该视频"
+                            "播放解析失败，请重试或从对应站点页面打开该视频"
                         else "无法获取视频播放地址"
                                                     }
                                                     isLoading = false

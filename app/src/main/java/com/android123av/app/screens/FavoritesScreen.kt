@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,49 +60,39 @@ private fun FavoriteSourceBadge(video: Video, modifier: Modifier = Modifier) {
     }
 }
 
-/** 收藏时长徽标：时长必须看得见，无时长显示 --:--。 */
-@Composable
-private fun FavoriteDurationBadge(video: Video, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.78f))
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    ) {
-        Text(
-            text = "时长 " + video.duration.ifBlank { "--:--" },
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-    }
-}
-
-/** 红色呼吸灯边框：边框透明度与粗细周期脉动。 */
+/**
+ * RPG 风格红色呼吸灯边框：慢呼吸（2.4 秒一程，不用那么快），
+ * 边框在深红与橙金辉光之间渐变，带外发光，像 RPG 稀有装备描边。
+ */
 @Composable
 private fun Modifier.breathingRedBorder(): Modifier {
     val transition = rememberInfiniteTransition(label = "favBreath")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
+    val spec = infiniteRepeatable<Float>(
+        animation = tween(durationMillis = 2400),
+        repeatMode = RepeatMode.Reverse
+    )
+    val glow by transition.animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "favBreathAlpha"
+        animationSpec = spec,
+        label = "favBreathGlow"
     )
-    val width by transition.animateFloat(
-        initialValue = 1.5f,
-        targetValue = 3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "favBreathWidth"
+    val color = androidx.compose.ui.graphics.lerp(
+        Color(0xFF8E1414), Color(0xFFFF5722), glow
     )
-    return this.border(
-        width.dp, Color(0xFFE53935).copy(alpha = alpha), RoundedCornerShape(20.dp)
-    )
+    return this
+        .shadow(
+            elevation = (4 + 8 * glow).dp,
+            shape = RoundedCornerShape(20.dp),
+            clip = false,
+            ambientColor = color,
+            spotColor = color
+        )
+        .border(
+            (2f + 1.5f * glow).dp,
+            color.copy(alpha = 0.55f + 0.45f * glow),
+            RoundedCornerShape(20.dp)
+        )
 }
 
 /**
@@ -237,7 +228,6 @@ fun FavoritesScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 FavoriteSourceBadge(video)
-                                FavoriteDurationBadge(video)
                             }
                             IconButton(
                                 onClick = { LocalFavoritesManager.remove(video.id) },
@@ -267,7 +257,6 @@ fun FavoritesScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 FavoriteSourceBadge(video)
-                                FavoriteDurationBadge(video)
                             }
                             IconButton(
                                 onClick = { LocalFavoritesManager.remove(video.id) },

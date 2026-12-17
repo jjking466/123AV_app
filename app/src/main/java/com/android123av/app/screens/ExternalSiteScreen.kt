@@ -905,23 +905,187 @@ val LTXLIB_CONFIG = ExtSiteConfig(
     pageStyle = "query_page"
 )
 
+private val ALL_EXT_CONFIGS = listOf(
+    JAVDB_CONFIG, APLOVESOON_CONFIG, HOHOJ_CONFIG, MJV_CONFIG, JABLE_CONFIG,
+    JAVGURU_CONFIG, JAVDOCK_CONFIG, JAVMOST_CONFIG, COSPLAYTELE_CONFIG,
+    ROUVOD_CONFIG, SUPJAV_CONFIG, JAVCHU_CONFIG, COSER_CONFIG, WUMAOBI_CONFIG,
+    COSPURI_CONFIG, LEGSJAPAN_CONFIG, JAVBUS_CONFIG, KISSJAV_CONFIG,
+    KANAV_CONFIG, PORNBEST_CONFIG, HPJAV_CONFIG, JAV777_CONFIG,
+    HELLOAVGIRLS_CONFIG, PORNA91_CONFIG, DFJAV_CONFIG, SOMEAV_CONFIG,
+    PORN87_CONFIG, PLAYAV_CONFIG, VJ69_CONFIG, AIRAV_CONFIG, XMOREX_CONFIG,
+    JAVRATE_CONFIG, WUXIANTS_CONFIG, LTXLIB_CONFIG
+)
+
 /** 收藏出处：按收藏 ID 的站点前缀还原站名（无前缀为 123AV 主站）。 */
 fun favoriteSourceName(videoId: String): String {
     val prefix = videoId.substringBefore(":", "")
     if (prefix.isBlank() || prefix == videoId) return "123AV"
     if (prefix == "missav_ws") return "MissAV"
-    val all = listOf(
-        JAVDB_CONFIG, APLOVESOON_CONFIG, HOHOJ_CONFIG, MJV_CONFIG, JABLE_CONFIG,
-        JAVGURU_CONFIG, JAVDOCK_CONFIG, JAVMOST_CONFIG, COSPLAYTELE_CONFIG,
-        ROUVOD_CONFIG, SUPJAV_CONFIG, JAVCHU_CONFIG, COSER_CONFIG, WUMAOBI_CONFIG,
-        COSPURI_CONFIG, LEGSJAPAN_CONFIG, JAVBUS_CONFIG, KISSJAV_CONFIG,
-        KANAV_CONFIG, PORNBEST_CONFIG, HPJAV_CONFIG, JAV777_CONFIG,
-        HELLOAVGIRLS_CONFIG, PORNA91_CONFIG, DFJAV_CONFIG, SOMEAV_CONFIG,
-        PORN87_CONFIG, PLAYAV_CONFIG, VJ69_CONFIG, AIRAV_CONFIG, XMOREX_CONFIG,
-        JAVRATE_CONFIG, WUXIANTS_CONFIG, LTXLIB_CONFIG
-    )
-    return all.firstOrNull { it.siteId == prefix }
+    return ALL_EXT_CONFIGS.firstOrNull { it.siteId == prefix }
         ?.let { it.titleMain + it.titleAccent } ?: prefix
+}
+
+/** 收藏条目重新解析出的播放信息（收藏只存 ID/标题/封面，流地址现取现播）。 */
+data class FavoritePlayback(
+    val stream: String,
+    val referer: String,
+    val details: VideoDetails? = null
+)
+
+/**
+ * 收藏视频点按播放：按收藏 ID 的站点前缀回对应站点详情重新解析播放流。
+ * 旧逻辑播放页见带冒号 ID 直接判失败（「请从对应站点页面打开」），
+ * 外站/MissAV 收藏点进去必然播放失败（真机反馈，HoHoJ 收藏实锤）。
+ * 直连站走详情解析，多源依次解析 embed，WebView 站走隐藏 WebView 提取，
+ * 本站无流再跨源找同番号，最后才返回 null。
+ */
+suspend fun resolveFavoritePlayback(context: Context, video: Video): FavoritePlayback? {
+    if (video.id.startsWith("missav_ws:")) return resolveMissAvFavorite(context, video)
+    val prefix = video.id.substringBefore(":", "")
+    val config = ALL_EXT_CONFIGS.firstOrNull { it.siteId == prefix } ?: return null
+    val rawId = video.id.removePrefix("${config.siteId}:")
+    if (rawId.isBlank()) return null
+    val detailUrl = when (config.kind) {
+        ExtSiteKind.APLOVESOON -> "${config.baseUrl}/videos/$rawId/"
+        ExtSiteKind.HOHOJ -> "${config.baseUrl}/video?id=$rawId"
+        ExtSiteKind.HELLOAV -> "${config.baseUrl}/av/$rawId"
+        ExtSiteKind.JAVDB -> "${config.baseUrl}/v/$rawId"
+        else -> extDetailUrl(config, rawId)
+    }
+    val detail: ExtDetail? = when {
+        config.kind == ExtSiteKind.APLOVESOON -> withContext(Dispatchers.IO) {
+            fetchHtml(detailUrl)?.let { parseAplovesoonDetail(it, video) }
+        }
+        config.kind == ExtSiteKind.HOHOJ -> withContext(Dispatchers.IO) {
+            fetchHtml(detailUrl)?.let { parseHohojDetail(it, video, config.baseUrl) }
+        }
+        config.kind == ExtSiteKind.HELLOAV -> withContext(Dispatchers.IO) {
+            fetchHtml("${config.baseUrl}/api/content/$rawId")?.let { json ->
+                runCatching {
+                    val o = JSONObject(json)
+                    val base = o.optString("base_link")
+                    val opts = runCatching {
+                        JSONArray(o.optString("video_options"))
+                    }.getOrNull()
+                    val opt = opts?.optString(0)?.replace("\\/", "/")
+                    // 官网拼法 base_link + id + video_options[0]（漏 id 黑屏）
+                    val stream = if (base.isNotBlank() && !opt.isNullOrBlank()) {
+                        base + rawId + opt
+                    } else null
+                    ExtDetail(
+                        title = o.optString("title").ifBlank { video.title },
+                        cover = o.optString("cover").takeIf { it.isNotBlank() }
+                            ?: video.thumbnailUrl,
+                        stream = stream, details = null,
+                        infoText = o.optString("text")
+                    )
+                }.getOrNull()
+            }
+        }
+        config.siteId == "wuxiants_com" &&
+            (rawId.startsWith("vod/play/") || rawId.startsWith("vod/detail/")) -> {
+            val playerUrl = config.baseUrl + "/index.php/" +
+                rawId.replace("vod/play/", "vod/player/")
+                    .replace(Regex("vod/detail/id/(\\d+)"), "vod/player/id/$1/sid/1/nid/1") +
+                ".html"
+            withContext(Dispatchers.IO) {
+                fetchHtml(playerUrl, referer = config.baseUrl + "/")
+                    ?.let { parseWuxiantsPlayer(it, video) }
+            }?.also { return@also }?.let {
+                if (!it.stream.isNullOrBlank()) {
+                    return FavoritePlayback(it.stream, playerUrl, it.details)
+                }
+                it
+            }
+        }
+        config.kind == ExtSiteKind.GENERIC_DIRECT && !config.detailWebView ->
+            withContext(Dispatchers.IO) {
+                fetchHtml(detailUrl)?.let { parseGenericDetail(it, video, config, detailUrl) }
+            }
+        else -> resolveFavoriteViaWebView(context, config, detailUrl, video)
+    }
+    if (detail != null) {
+        if (!detail.stream.isNullOrBlank() && !isPreviewOrAdStream(detail.stream)) {
+            return FavoritePlayback(detail.stream, detailUrl, detail.details)
+        }
+        for (source in detail.sources) {
+            val found = withContext(Dispatchers.IO) {
+                resolveEmbedStream(source.embedUrl, detailUrl)
+            }
+            if (found != null) {
+                return FavoritePlayback(found.first, found.second, detail.details)
+            }
+        }
+    }
+    // 本站无流：跨源找同番号（与站点页无流自动跨源一致）
+    val code = extractCode(detail?.title ?: video.title) ?: extractCode(video.title)
+    if (code != null) {
+        val found = withContext(Dispatchers.IO) { crossSourceStream(code, config.siteId) }
+        if (found != null) {
+            return FavoritePlayback(found.second, found.third, detail?.details)
+        }
+    }
+    return null
+}
+
+/** WebView 站收藏：离屏 WebView 加载详情页提取流/播放源（共享站点 Cookie）。 */
+private suspend fun resolveFavoriteViaWebView(
+    context: Context,
+    config: ExtSiteConfig,
+    detailUrl: String,
+    video: Video
+): ExtDetail? = withContext(Dispatchers.Main) {
+    val wv = WebView(context)
+    try {
+        configureExtWebView(wv)
+        wv.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(360, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(640, android.view.View.MeasureSpec.EXACTLY)
+        )
+        wv.layout(0, 0, 360, 640)
+        wv.loadUrl(detailUrl)
+        val deadline = System.currentTimeMillis() + 25_000
+        var best: ExtDetail? = null
+        while (System.currentTimeMillis() < deadline) {
+            delay(600)
+            val json = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS)) ?: continue
+            val title = json.optString("title")
+            if (title.isBlank() || title.contains("moment", ignoreCase = true)) continue
+            val streams = json.optJSONArray("streams")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }
+                    .filter { it.startsWith("http") && !isPreviewOrAdStream(it) }
+            } ?: emptyList()
+            val sources = json.optJSONArray("sources")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val name = o.optString("name")
+                    val embed = o.optString("embed")
+                    if (name.isBlank() || !embed.startsWith("http")) null
+                    else StreamSource(name, embed)
+                }
+            } ?: emptyList()
+            val stream = streams.firstOrNull { it.contains(".m3u8") } ?: streams.firstOrNull()
+            best = ExtDetail(
+                title = cleanExtTitle(title.ifBlank { video.title }),
+                cover = json.optString("cover").takeIf { it.isNotBlank() }
+                    ?: video.thumbnailUrl,
+                stream = stream,
+                details = VideoDetails(
+                    code = "", releaseDate = json.optString("releaseDate"),
+                    duration = "", performer = "", maker = "", genres = emptyList()
+                ),
+                sources = sources
+            )
+            if (!stream.isNullOrBlank() || sources.isNotEmpty()) break
+        }
+        runCatching { CookieManager.getInstance().flush() }
+        best
+    } catch (e: Exception) {
+        null
+    } finally {
+        runCatching { wv.stopLoading() }
+        runCatching { wv.destroy() }
+    }
 }
 
 private const val EXT_UA =
