@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -277,14 +278,14 @@ val JAVMOST_CONFIG = ExtSiteConfig(
     titleMain = "Jav", titleAccent = "Most", baseUrl = "https://www.javmost.ws",
     categories = listOf(
         ExtCategory("全部", "/"),
-        ExtCategory("有码", "/censored/1/"),
-        ExtCategory("无码", "/uncensored/1/"),
-        ExtCategory("薄码", "/reducing-mosaic/1/")
+        ExtCategory("有码", "/category/censored/"),
+        ExtCategory("无码", "/category/uncensored/"),
+        ExtCategory("薄码", "/category/reducing-mosaic/")
     ),
     useWebViewExtract = false,
     linkRegex = """javmost\.ws/([A-Za-z0-9\-]{4,})/""",
     detailPath = "/{id}/",
-    searchPath = "/search/{q}/1/",
+    searchPath = "/search/{q}/",
     pageStyle = "path_page"
 )
 
@@ -649,7 +650,7 @@ val DFJAV_CONFIG = ExtSiteConfig(
     linkRegex = """dfjav\.com/((?:%[0-9a-f]{2}|[a-z0-9\-]){8,})/""",
     detailPath = "/{id}/",
     searchPath = "/?s={q}",
-    pageStyle = "query_page"
+    pageStyle = "path_page"
 )
 
 val SOMEAV_CONFIG = ExtSiteConfig(
@@ -884,102 +885,8 @@ val WUXIANTS_CONFIG = ExtSiteConfig(
 )
 
 /**
- * 放松 Fangsung（实测 2026-12-17）：直连 CF 403、裸域 301 回 www（非镜像，
- * 无真实备用域名，提供自定义备用地址入口），走 WebView 提取原生玻璃渲染；
- * 验证卡住时把提取 WebView 切可见让用户完成验证后自动继续。标签分类为官网
- * /a片/search/{标签}（地区/女优/身材/职业/玩法/特殊/剧情/关系/品质/系列），
- * 全部=/免费a片 全量分页，搜索=/?search=，详情=/{分类}/{标签}/{标题}A片/{id}，
- * 官网播放源由详情页提取。未成年暗示（少女/学生/妹妹/女儿等）与偷拍/下药类不做入口。
- */
-val FANGSUNG_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "fangsung_com",
-    titleMain = "放松", titleAccent = "Fangsung", baseUrl = "https://www.fangsung.com",
-    categories = listOf(
-        ExtCategory("全部", "/免费a片"),
-        ExtCategory("地区·台湾", "/a片/search/台湾"),
-        ExtCategory("地区·中国AV", "/a片/search/中国AV"),
-        ExtCategory("地区·日本AV", "/a片/search/日本AV"),
-        ExtCategory("地区·国产", "/a片/search/国产"),
-        ExtCategory("地区·欧美", "/a片/search/欧美"),
-        ExtCategory("地区·韩国", "/a片/search/韩国"),
-        ExtCategory("地区·香港", "/a片/search/香港"),
-        ExtCategory("地区·泰国", "/a片/search/泰国"),
-        ExtCategory("地区·越南", "/a片/search/越南"),
-        ExtCategory("女优·濑户环奈", "/a片/search/濑户环奈"),
-        ExtCategory("女优·美园和花", "/a片/search/美园和花"),
-        ExtCategory("女优·苍乃美月", "/a片/search/苍乃美月"),
-        ExtCategory("女优·南泽海香", "/a片/search/南泽海香"),
-        ExtCategory("女优·新井里真", "/a片/search/新井里真"),
-        ExtCategory("女优·角奈保", "/a片/search/角奈保"),
-        ExtCategory("女优·百田光稀", "/a片/search/百田光稀"),
-        ExtCategory("女优·青坂葵", "/a片/search/青坂葵"),
-        ExtCategory("女优·小野坂唯香", "/a片/search/小野坂唯香"),
-        ExtCategory("女优·静河", "/a片/search/静河"),
-        ExtCategory("身材·巨乳", "/a片/search/巨乳"),
-        ExtCategory("身材·爆乳", "/a片/search/爆乳"),
-        ExtCategory("身材·美女", "/a片/search/美女"),
-        ExtCategory("身材·正妹", "/a片/search/正妹"),
-        ExtCategory("身材·神乳", "/a片/search/神乳"),
-        ExtCategory("身材·极品", "/a片/search/极品"),
-        ExtCategory("身材·女神", "/a片/search/女神"),
-        ExtCategory("身材·少妇", "/a片/search/少妇"),
-        ExtCategory("职业·按摩", "/a片/search/按摩"),
-        ExtCategory("职业·老师", "/a片/search/老师"),
-        ExtCategory("职业·制服", "/a片/search/制服"),
-        ExtCategory("职业·大学", "/a片/search/大学"),
-        ExtCategory("职业·健身", "/a片/search/健身"),
-        ExtCategory("职业·模特", "/a片/search/模特"),
-        ExtCategory("职业·秘书", "/a片/search/秘书"),
-        ExtCategory("职业·空姐", "/a片/search/空姐"),
-        ExtCategory("职业·技师", "/a片/search/技师"),
-        ExtCategory("玩法·内射", "/a片/search/内射"),
-        ExtCategory("玩法·中出", "/a片/search/中出"),
-        ExtCategory("玩法·口交", "/a片/search/口交"),
-        ExtCategory("玩法·肛交", "/a片/search/肛交"),
-        ExtCategory("玩法·乳交", "/a片/search/乳交"),
-        ExtCategory("特殊·调教", "/a片/search/调教"),
-        ExtCategory("特殊·自拍", "/a片/search/自拍"),
-        ExtCategory("特殊·SM", "/a片/search/SM"),
-        ExtCategory("特殊·双飞", "/a片/search/双飞"),
-        ExtCategory("剧情·邻居", "/a片/search/邻居"),
-        ExtCategory("剧情·家庭", "/a片/search/家庭"),
-        ExtCategory("剧情·午夜", "/a片/search/午夜"),
-        ExtCategory("剧情·搭讪", "/a片/search/搭讪"),
-        ExtCategory("剧情·男友", "/a片/search/男友"),
-        ExtCategory("剧情·酒店", "/a片/search/酒店"),
-        ExtCategory("剧情·出差", "/a片/search/出差"),
-        ExtCategory("剧情·野外", "/a片/search/野外"),
-        ExtCategory("剧情·ktv", "/a片/search/ktv"),
-        ExtCategory("剧情·办公室", "/a片/search/办公室"),
-        ExtCategory("关系·人妻", "/a片/search/人妻"),
-        ExtCategory("关系·姐姐", "/a片/search/姐姐"),
-        ExtCategory("关系·偷情", "/a片/search/偷情"),
-        ExtCategory("关系·出轨", "/a片/search/出轨"),
-        ExtCategory("关系·伦理", "/a片/search/伦理"),
-        ExtCategory("关系·女友", "/a片/search/女友"),
-        ExtCategory("品质·中文", "/a片/search/中文"),
-        ExtCategory("品质·无码", "/a片/search/无码"),
-        ExtCategory("品质·JAV新", "/a片/search/JAV新"),
-        ExtCategory("品质·动漫", "/a片/search/动漫"),
-        ExtCategory("品质·主播", "/a片/search/主播"),
-        ExtCategory("品质·流出", "/a片/search/流出"),
-        ExtCategory("系列·麻豆", "/a片/search/麻豆"),
-        ExtCategory("系列·FC2PPV", "/a片/search/FC2PPV"),
-        ExtCategory("系列·IPX", "/a片/search/IPX"),
-        ExtCategory("系列·SSNI", "/a片/search/SSNI"),
-        ExtCategory("系列·EBOD", "/a片/search/EBOD"),
-        ExtCategory("系列·HND", "/a片/search/HND")
-    ),
-    useWebViewExtract = true,
-    linkRegex = """fangsung\.com/([^?#]+/\d+)(?:\.html)?(?:[?#]|$)""",
-    detailPath = "/{id}",
-    searchPath = "/?search={q}",
-    pageStyle = "query_page"
-)
-
-/**
- * Jasna-LTX 资源库（实测 2026-12-17）：SSR 首页/详情可达，全量 9179 条
- * （首页「全部 9179 已确认 8393 待确认 786」），每页 24 条共 383 页，
+ * Jasna-LTX 资源库（实测 2026-12-17）：全量约 9197 条，官网分页器每页 60 条共约 154 页
+ * （分页为页面内状态、?page= 被忽略，驱动官网分页器跳页），
  * 列表 /movie/{番号}，分类 /?genre=cX=N（官网题材代码），女优 /?actor=，
  * 详情含封面+预览截图+资源链接；列表 API 直连被 CF 403，走 WebView 提取，
  * 无在线流时详情弹窗预览截图+跨源自动播放。备用地址：旧站
@@ -1589,6 +1496,7 @@ object ExtListCache {
         }
         return Triple(e.videos, e.maxPage, e.totalCount)
     }
+    fun remove(key: String) { map.remove(key) }
     fun put(key: String, videos: List<Video>, maxPage: Int, totalCount: Int = 0) {
         if (videos.isNotEmpty()) {
             map[key] = Entry(System.currentTimeMillis(), videos, maxPage, totalCount)
@@ -2422,9 +2330,13 @@ private val JAVDB_DETAIL_JS = """
 """.trimIndent()
 
 /**
- * LTX 真实总页数：官网每页 24 条，分页链接只露邻近页（旧逻辑算出第2/3页），
- * 改用页面总数（全部 9179 条 -> 383 页）计算；分类/搜索优先用筛选总数，
- * 无筛选总数时不拿全站总数冒充。返回 (maxPage, totalCount)。
+ * LTX 真实总页数（2026-12-17 实测官网 JS）：官网分页是页面内状态，
+ * URL 的 ?page= 参数被忽略（旧逻辑每页都提取到第 1 页内容、总页数
+ * 在邻近页链接间跳动 10/10、3/3、5/5）；官网分页器每页 60 条
+ * （JS lI=60，SSR 只露 24 条 SEO 条目，此前 24 条/383 页为误算），
+ * App 显示与官网底层一致：每页 60 条、总页数取官网分页器
+ * 「第 X / Y 页」（全量约 9197 条 -> 154 页，总数随官网更新），
+ * 并缓存沿用不再靠邻近页链接猜。返回 (maxPage, totalCount)。
  */
 private fun ltxTotalPages(
     config: ExtSiteConfig, categoryPath: String, keyword: String?,
@@ -2438,10 +2350,50 @@ private fun ltxTotalPages(
         keyword == null && categoryPath == "/" -> all
         else -> 0
     }
-    if (total <= 0) return fallbackMax to 0
-    val pages = (total + 23) / 24
-    return maxOf(fallbackMax, pages) to total
+    val pagerTotal = json.optInt("pagerTotal", 0)
+    if (pagerTotal > 0) return pagerTotal to total
+    if (total > 0) return (total + 59) / 60 to total
+    return fallbackMax to 0
 }
+
+/**
+ * LTX 跳页：驱动官网分页器（跳页表单/页码按钮/上一页下一页），
+ * 不整页重载 SPA，翻页只走一次官网列表查询。返回状态字符串。
+ */
+private fun ltxJumpJs(target: Int): String = """
+(function(){
+  var pager=document.querySelector('.main-pager');
+  if(!pager) return 'nopager';
+  var curEl=pager.querySelector('[aria-current="page"]');
+  var cur=curEl?parseInt((curEl.innerText||'').trim(),10):0;
+  if(cur===$target) return 'same';
+  var form=pager.querySelector('form.pager-jump');
+  var input=form?form.querySelector('input'):null;
+  if(form&&input){
+    var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+    setter.call(input,'$target');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    if(form.requestSubmit) form.requestSubmit();
+    else form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+    return 'jump';
+  }
+  var btns=pager.querySelectorAll('button');
+  for(var i=0;i<btns.length;i++){
+    if((btns[i].innerText||'').trim()==='$target'&&!btns[i].disabled){
+      btns[i].click(); return 'click';
+    }
+  }
+  var wantNext=$target>cur;
+  for(var j=0;j<btns.length;j++){
+    var label=btns[j].getAttribute('aria-label')||'';
+    if(!btns[j].disabled&&((wantNext&&/下一页|next/i.test(label))||
+      (!wantNext&&/上一页|prev/i.test(label)))){
+      btns[j].click(); return wantNext?'next':'prev';
+    }
+  }
+  return 'nobtn';
+})()
+""".trimIndent()
 
 /** 封面预取：列表/下一页封面提前入 Coil 缓存，翻页封面秒出不空白。 */
 private fun prefetchCovers(context: Context, videos: List<Video>, referer: String) {
@@ -2569,7 +2521,18 @@ private fun genericListJs(config: ExtSiteConfig): String {
     cats.push({name:nname,path:path});
     if(cats.length>=40) break;
   }
-  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,title:document.title||'',cats:cats});
+  // 官网分页器状态（LTX .main-pager「第 X / Y 页」）：总页数以官网为准，
+  // 不再靠邻近页链接猜（旧逻辑总页数在 10/10、3/3、5/5 间跳动）
+  var pagerCurrent=0,pagerTotal=0;
+  var pagerEl=document.querySelector('.main-pager');
+  if(pagerEl){
+    var curEl=pagerEl.querySelector('[aria-current="page"]');
+    if(curEl) pagerCurrent=parseInt((curEl.innerText||'').trim(),10)||0;
+    var sumM=(pagerEl.innerText||'').match(/(\d+)\s*\/\s*(\d+)/);
+    if(sumM){ if(!pagerCurrent) pagerCurrent=parseInt(sumM[1],10)||0;
+      pagerTotal=parseInt(sumM[2],10)||0; }
+  }
+  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,pagerCurrent:pagerCurrent,pagerTotal:pagerTotal,title:document.title||'',cats:cats});
 })()
 """.trimIndent()
 }
@@ -2919,6 +2882,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var page by remember(config.siteId) { mutableIntStateOf(1) }
     var totalPages by remember(config.siteId) { mutableIntStateOf(1) }
     var totalCount by remember(config.siteId) { mutableIntStateOf(0) }
+    // 已知总页数（按分类/搜索记）：某页没解析到总数时沿用，不回退成
+    // 第 X/X 页（LTX 真机总页数跳动根因之一）
+    var knownTotalKey by remember(config.siteId) { mutableStateOf("") }
+    var knownTotalPages by remember(config.siteId) { mutableIntStateOf(0) }
+    var knownTotalCount by remember(config.siteId) { mutableIntStateOf(0) }
+    // 翻页/切分类滚回顶部：旧逻辑保留滚动位置，翻页后最上面仍是旧资源
+    val gridState = rememberLazyGridState()
     // 自定义备用地址（LTX 无真实镜像时用户自填新镜像，持久化）
     var customMirror by remember(config.siteId) {
         val saved = context.getSharedPreferences("ext_mirrors", Context.MODE_PRIVATE)
@@ -2936,6 +2906,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var searchOpen by remember(config.siteId) { mutableStateOf(false) }
     var searchQuery by remember(config.siteId) { mutableStateOf("") }
     var searchKeyword by remember(config.siteId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(page, category, searchKeyword) {
+        runCatching { gridState.scrollToItem(0) }
+    }
     var resolving by remember(config.siteId) { mutableStateOf(false) }
     var javdbDetail by remember(config.siteId) { mutableStateOf<Pair<Video, ExtDetail>?>(null) }
     var gallery by remember(config.siteId) { mutableStateOf<Pair<List<String>, Int>?>(null) }
@@ -2950,16 +2923,137 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
 
     var preloadJob by remember(config.siteId) { mutableStateOf<Job?>(null) }
 
+    fun parseExtItems(json: JSONObject): List<Video> {
+        val items = json.optJSONArray("items") ?: return emptyList()
+        val list = mutableListOf<Video>()
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            val code = o.optString("code")
+            if (code.isBlank()) continue
+            list.add(
+                Video(
+                    id = "${config.siteId}:$code",
+                    title = o.optString("title").ifBlank { code },
+                    duration = o.optString("duration"),
+                    thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() },
+                    playable = o.optBoolean("playable")
+                )
+            )
+        }
+        return list
+    }
+
+    /**
+     * LTX 按官网分页提取：官网默认瀑布流无分页器，先切分页模式；
+     * 已在同一分类/搜索页时只点分页器跳页（一次官网查询，不整页重载），
+     * 只接受分页器当前页==目标页且首条稳定的结果，杜绝翻页仍是第 1 页。
+     */
+    suspend fun extractLtxPage(wv: WebView, base: String, target: Int): JSONObject? {
+        fun sameBase(url: String): Boolean {
+            if (url.isBlank()) return false
+            val a = android.net.Uri.parse(url)
+            val b = android.net.Uri.parse(base)
+            if (a.host != b.host || (a.path ?: "/") != (b.path ?: "/")) return false
+            val names = (a.queryParameterNames + b.queryParameterNames)
+            return names.all { a.getQueryParameter(it) == b.getQueryParameter(it) }
+        }
+        if (!sameBase(wv.url ?: "")) wv.loadUrl(base)
+        val deadline = System.currentTimeMillis() + 30_000
+        var lastJumpAt = 0L
+        var prefSet = false
+        var best: JSONObject? = null
+        var lastFirstCode = ""
+        var stableFirst = 0
+        while (System.currentTimeMillis() < deadline) {
+            delay(250)
+            wv.evalJsExt(
+                "(function(){var imgs=document.querySelectorAll('img');" +
+                    "for(var j=0;j<imgs.length;j++){imgs[j].loading='eager';" +
+                    "var ds=imgs[j].getAttribute('data-src')||imgs[j].getAttribute('data-original');" +
+                    "if(ds&&(!imgs[j].src||imgs[j].src.indexOf('data:')===0))imgs[j].src=ds;}" +
+                    "return 'ok';})()"
+            )
+            val json = unwrapJsJsonExt(wv.evalJsExt(genericListJs(config))) ?: continue
+            val items = json.optJSONArray("items")
+            val count = items?.length() ?: 0
+            if (count > (best?.optJSONArray("items")?.length() ?: 0)) best = json
+            val pagerCurrent = json.optInt("pagerCurrent", 0)
+            val pagerTotal = json.optInt("pagerTotal", 0)
+            if (pagerTotal == 0 && count >= 12 && !prefSet) {
+                // 官网默认瀑布流：切分页模式后重载，分页器才出现
+                prefSet = true
+                wv.evalJsExt(
+                    "(function(){try{var p=JSON.parse(localStorage.getItem('ltx.prefs')||'{}');" +
+                        "if(p.browseMode!=='pagination'){p.browseMode='pagination';" +
+                        "localStorage.setItem('ltx.prefs',JSON.stringify(p));location.reload();" +
+                        "return 'set';}return 'ok';}catch(e){return 'err';}})()"
+                )
+                continue
+            }
+            val firstCode = items?.optJSONObject(0)?.optString("code") ?: ""
+            if (pagerCurrent == target && count >= 12 && firstCode.isNotBlank()) {
+                if (firstCode == lastFirstCode) stableFirst++ else stableFirst = 0
+                lastFirstCode = firstCode
+                if (stableFirst >= 1) return json
+            } else {
+                stableFirst = 0
+                lastFirstCode = ""
+                if (pagerCurrent in 1..Int.MAX_VALUE && pagerCurrent != target &&
+                    System.currentTimeMillis() - lastJumpAt > 1_500
+                ) {
+                    lastJumpAt = System.currentTimeMillis()
+                    wv.evalJsExt(ltxJumpJs(target))
+                }
+            }
+        }
+        return best?.takeIf { it.optInt("pagerCurrent", 0) == target }
+    }
+
     fun preloadNextPage() {
         // JavDB + WebView 站（JavDock 等卡验证慢）+ 无限臀山直连：
         // 后台预加载下一页入缓存，翻页秒开
         if ((config.kind != ExtSiteKind.JAVDB && !config.useWebViewExtract &&
-                config.siteId != "wuxiants_com") || searchKeyword != null
+                config.siteId != "wuxiants_com") ||
+            (searchKeyword != null && config.siteId != "ltxlib_dpdns")
         ) return
         if (page >= totalPages) return
         val nextUrl = extListUrl(config, category, searchKeyword, page + 1)
         if (ExtListCache.get(nextUrl) != null) return
         preloadJob?.cancel()
+        if (config.siteId == "ltxlib_dpdns") {
+            // LTX 下一页预加载：后台 WebView 点官网分页器跳到下一页入缓存
+            // （旧逻辑 loadUrl ?page=N 被官网忽略，缓存里全是第 1 页内容）
+            val targetPage = page + 1
+            val cat = category
+            val kw = searchKeyword
+            preloadJob = scope.launch {
+                val wv = WebView(context)
+                try {
+                    wv.settings.javaScriptEnabled = true
+                    wv.settings.domStorageEnabled = true
+                    wv.settings.userAgentString = EXT_UA
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+                    wv.webViewClient = WebViewClient()
+                    val base = extListUrl(config, cat, kw, 1)
+                    val json = extractLtxPage(wv, base, targetPage)
+                    if (json != null) {
+                        val list = parseExtItems(json)
+                        if (list.isNotEmpty()) {
+                            val (mp, tc) = ltxTotalPages(
+                                config, cat.path, kw, json, targetPage
+                            )
+                            ExtListCache.put(nextUrl, list, mp, tc)
+                            prefetchCovers(context, list, config.baseUrl + "/")
+                        }
+                    }
+                } catch (e: Exception) {
+                    // 预加载失败不影响当前页
+                } finally {
+                    wv.destroy()
+                }
+            }
+            return
+        }
         if (!config.useWebViewExtract && config.kind != ExtSiteKind.JAVDB) {
             // 直连站（无限臀山）：后台抓下一页解析入缓存，不占 WebView
             preloadJob = scope.launch {
@@ -3009,7 +3103,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             playable = o.optBoolean("playable")
                         ))
                     }
-                    if (list.isNotEmpty()) {
+                    if (list.isNotEmpty() &&
+                        list.map { it.id } != videos.map { it.id }
+                    ) {
                         val (mp, tc) = ltxTotalPages(
                             config, category.path, searchKeyword, json,
                             json.optInt("maxPage", page + 1)
@@ -3028,15 +3124,62 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     }
 
     fun applyList(list: List<Video>, maxPage: Int, count: Int = 0) {
+        // 总页数稳定：同一分类/搜索内已知总页数不回退（LTX 旧逻辑
+        // 某页没解析到总数就显示第 X/X 页）；切分类/搜索才重置
+        val totalKey = category.path + "|" + (searchKeyword ?: "")
+        if (totalKey != knownTotalKey) {
+            knownTotalKey = totalKey
+            knownTotalPages = 0
+            knownTotalCount = 0
+        }
+        var resolvedMax = maxPage
+        var resolvedCount = count
+        run {
+            if (resolvedMax <= page && knownTotalPages > page) {
+                resolvedMax = knownTotalPages
+            }
+            if (resolvedCount <= 0 && knownTotalCount > 0) {
+                resolvedCount = knownTotalCount
+            }
+            if (resolvedMax > knownTotalPages) knownTotalPages = resolvedMax
+            if (resolvedCount > 0) knownTotalCount = resolvedCount
+        }
+        // 全站排查：官网忽略分页参数时翻页返回与上一页完全相同的内容，
+        // 不再把旧资源当新页显示/缓存，停在当前页并提示
+        if (page > 1 && list.isNotEmpty() && videos.isNotEmpty() &&
+            list.map { it.id } == videos.map { it.id }
+        ) {
+            ExtListCache.remove(
+                extListUrl(config, category, searchKeyword, page)
+            )
+            page -= 1
+            totalPages = page
+            isLoading = false
+            Toast.makeText(
+                context, "该站此栏目无更多分页内容", Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         ExtListCache.put(
-            extListUrl(config, category, searchKeyword, page), list, maxPage, count
+            extListUrl(config, category, searchKeyword, page),
+            list, resolvedMax, resolvedCount
         )
         videos = list
-        if (count > 0) totalCount = count
+        if (resolvedCount > 0) totalCount = resolvedCount
         prefetchCovers(context, list, config.baseUrl + "/")
         // 总页数解析不到但本页条数充足时，允许继续翻页走完全部
-        totalPages = if (maxPage <= page && list.size >= 12) page + 1
-            else maxPage.coerceAtLeast(page)
+        totalPages = if (resolvedMax <= page && list.size >= 12) page + 1
+            else resolvedMax.coerceAtLeast(page)
+        // 聚合首页无分页（分页参数被官网忽略/404，实测）：封顶 1 页，
+        // 分类页分页正常；避免翻页重复显示首页资源
+        if (searchKeyword == null && (config.siteId to category.path) in setOf(
+                "mjv001_com" to "/zh/", "rouvod_xyz" to "/home",
+                "javchu_com" to "/", "legsjapan_com" to "/",
+                "kanav_ad" to "/", "someav_com" to "/cn",
+                "aplovesoon_com" to "/", "hohoj_tv" to "/",
+                "playav_tv" to "/", "javmost_ws" to "/"
+            )
+        ) totalPages = 1
         isLoading = false
         errorText = if (list.isEmpty()) "未获取到内容，可切换网页版浏览" else null
         if (list.isNotEmpty()) preloadNextPage()
@@ -3058,6 +3201,40 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             if (config.useWebViewExtract) {
                 val wv = webView
                 if (wv == null) { isLoading = false; return@launch }
+                if (config.siteId == "ltxlib_dpdns") {
+                    // LTX 官网分页是页面内状态、?page= 被忽略：复用会话
+                    // 点分页器跳页，只接受目标页内容（翻页不再是第 1 页）
+                    val base = extListUrl(config, category, searchKeyword, 1)
+                    val json = extractLtxPage(wv, base, page)
+                    if (json == null) {
+                        isLoading = false
+                        if (videos.isEmpty()) {
+                            errorText = "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
+                        } else {
+                            Toast.makeText(
+                                context, "加载失败，请重试", Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        return@launch
+                    }
+                    json.optJSONArray("cats")?.let { arr ->
+                        val cats = (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val name = o.optString("name")
+                            val path = o.optString("path")
+                            if (name.isBlank() || path.isBlank()) null
+                            else ExtCategory(name, path)
+                        }
+                        if (cats.isNotEmpty()) {
+                            ExtCategoryCache.put(config.siteId, cats)
+                        }
+                    }
+                    val (mp, tc) = ltxTotalPages(
+                        config, category.path, searchKeyword, json, page
+                    )
+                    applyList(parseExtItems(json), mp, tc)
+                    return@launch
+                }
                 wv.loadUrl(url)
                 val startAt = System.currentTimeMillis()
                 val deadline = startAt + 30_000
@@ -3100,11 +3277,6 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         config.siteId == "javdock_com" && count >= 12 && elapsed >= 800 -> true
                         config.siteId == "javdock_com" && count >= 8 &&
                             stablePolls >= 1 && elapsed >= 1_500 -> true
-                        // 放松每页条数少/懒加载慢：8 条稳定即接受
-                        config.siteId == "fangsung_com" && count >= 8 &&
-                            stablePolls >= 1 && elapsed >= 1_500 -> true
-                        config.siteId == "fangsung_com" && count >= 4 &&
-                            stablePolls >= 2 && elapsed >= 6_000 -> true
                         // LTX 封面懒加载：封面率够才接受，避免整页空白封面
                         // （真机第 3 页全空白）；等不到封面 4 秒后先出列表，
                         // 封面靠 DMM 候选兜底
@@ -3120,15 +3292,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         else -> false
                     }
                     if (accept) { result = best ?: json; break }
-                    // 放松验证卡住：裸域只是 301 回 www 不是镜像，换域无用；
-                    // 把提取 WebView 切可见让用户完成 CF 验证，轮询继续，
-                    // 验证通过拿到列表后自动隐藏
-                    if (config.siteId == "fangsung_com" && count == 0 &&
-                        elapsed > 6_000
-                    ) {
-                        verifyVisible = true
-                        statusText = "请完成页面验证，完成后自动加载…"
-                    } else if (json.optString("title").contains("moment", ignoreCase = true)) {
+                    if (json.optString("title").contains("moment", ignoreCase = true)) {
                         statusText = "正在通过站点验证，请稍候…"
                         if (!reloaded && elapsed > 15_000 && count == 0) {
                             reloaded = true
@@ -3145,12 +3309,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 if (result == null) {
                     isLoading = false
                     if (videos.isEmpty()) {
-                        errorText = if (config.siteId == "fangsung_com") {
-                            "放松站验证未通过：点重试并在验证页完成验证，" +
-                                "或切换网页版浏览/自定义备用地址"
-                        } else {
+                        errorText =
                             "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
-                        }
                     } else {
                         Toast.makeText(context, "加载失败，请重试", Toast.LENGTH_SHORT).show()
                     }
@@ -3327,9 +3487,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 val wv = webView
                 val detailUrl = if (config.kind == ExtSiteKind.JAVDB) "${config.baseUrl}/v/$rawId" else extDetailUrl(config, rawId)
                 if (wv == null) { resolving = false; return }
-                // LTX/放松：弹窗先出（封面+标题+截图占位），后台解析刷新，
+                // LTX：弹窗先出（封面+标题+截图占位），后台解析刷新，
                 // 不再卡「正在解析详情」等满 20 秒
-                if (config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com") {
+                if (config.siteId == "ltxlib_dpdns") {
                     javdbDetail = video to ExtDetail(
                         title = video.title,
                         cover = video.thumbnailUrl,
@@ -3349,7 +3509,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 var json: JSONObject? = null
                 while (System.currentTimeMillis() < deadline) {
                     // 无限臀山播放页 document.write 后即有源，轮询减半提速
-                    delay(if (config.siteId == "wuxiants_com" || config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com") 350 else 900)
+                    delay(if (config.siteId == "wuxiants_com" || config.siteId == "ltxlib_dpdns") 350 else 900)
                     val j = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
                     if (j != null && j.optString("title").isNotBlank() &&
                         !j.optString("title").contains("moment", ignoreCase = true)
@@ -3361,10 +3521,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         // 写真详情无流：图片够多即接受，不等满 15 秒
                         val hasImages = (j.optJSONArray("images")?.length() ?: 0) > 1
                         // 等正片流出现（跳过广告预-roll），最多等 15 秒；
-                        // LTX/放松详情 API 慢，图片先到不提前接受（ed2k/源后到），等满 20 秒
-                        val slowDetail = config.siteId == "ltxlib_dpdns" ||
-                            config.siteId == "fangsung_com"
-                        // LTX/放松弹窗已先出：拿到链接/源即刷新收尾；
+                        // LTX详情 API 慢，图片先到不提前接受（ed2k/源后到），等满 20 秒
+                        val slowDetail = config.siteId == "ltxlib_dpdns"
+                        // LTX弹窗已先出：拿到链接/源即刷新收尾；
                         // 无链接最多等 7 秒（原 20 秒解析过慢真机反馈）
                         if (hasStream || hasSources || hasMagnets ||
                             (!slowDetail && hasImages) ||
@@ -3469,7 +3628,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     // JavDB 点按弹出详情（官方截图+磁力），在线播放在弹窗内：
                     // 有流直接播，无流自动全站跨源找寻播放（无需切换站点）
                     javdbDetail = video to detail
-                } else if (config.siteId == "fangsung_com" || config.siteId == "ltxlib_dpdns" ||
+                } else if (config.siteId == "ltxlib_dpdns" ||
                     detail.sources.isNotEmpty() || detail.images.size > 1) {
                     // 新站/写真详情直接弹详情（预览截图+播放），不跨源找视频
                     javdbDetail = video to detail
@@ -3766,7 +3925,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         searchQuery = q
                         searchKeyword = q
                         searchOpen = false
-                        page = 1; loadList()
+                        page = 1; totalPages = 1; totalCount = 0; loadList()
                     },
                     onDismiss = { searchOpen = false }
                 )
@@ -3784,14 +3943,15 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             text = cat.name,
                             selected = searchKeyword == null && category == cat,
                             onClick = {
-                                category = cat; searchKeyword = null; page = 1; loadList()
+                                category = cat; searchKeyword = null; page = 1
+                                totalPages = 1; totalCount = 0; loadList()
                             }
                         )
                     }
                 }
 
-                if (config.mirrors.isNotEmpty() || config.siteId == "ltxlib_dpdns" ||
-                    config.siteId == "fangsung_com"
+                if (config.mirrors.isNotEmpty() ||
+                    config.siteId == "ltxlib_dpdns"
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
@@ -3807,7 +3967,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 page = 1; loadList(force = true)
                             }
                         )
-                        if (config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com") {
+                        if (config.siteId == "ltxlib_dpdns") {
                             // 无真实镜像：自定义备用地址
                             GlassChip(
                                 text = if (customMirror.isBlank()) {
@@ -4017,6 +4177,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(2),
+                                state = gridState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp
@@ -4024,7 +4185,11 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(videos, key = { it.id }) { video ->
+                                items(
+                                    videos,
+                                    // 全站翻页强制卡片按页刷新，最上面资源随页更新
+                                    key = { "$page:${it.id}" }
+                                ) { video ->
                                     ExtGridCard(video = video, referer = config.baseUrl + "/", onClick = { openDetail(video) })
                                 }
                                 item(span = { GridItemSpan(2) }) {
@@ -4197,7 +4362,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             )
                         }
                         if (detail.images.isNotEmpty() ||
-                            config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com"
+                            config.siteId == "ltxlib_dpdns"
                         ) {
                             Text(
                                 text = if (config.kind == ExtSiteKind.JAVDB) "官方截图（${detail.images.size} 张）" else "预览截图（${detail.images.size} 张）",

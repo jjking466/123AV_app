@@ -213,10 +213,6 @@ object SiteManager {
             description = "无限臀山（原生玻璃）", testPath = "/"
         ),
         VideoSite(
-            id = "fangsung_com", name = "放松 Fangsung", baseUrl = "https://www.fangsung.com",
-            description = "放松 Fangsung（原生玻璃）", testPath = "/"
-        ),
-        VideoSite(
             id = "ltxlib_dpdns", name = "Jasna-LTX", baseUrl = "https://ltxlib.dpdns.org",
             description = "Jasna-LTX 资源库（原生玻璃）", testPath = "/"
         )

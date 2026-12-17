@@ -589,7 +589,7 @@ fun MissAvNativeScreen() {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(videos, key = { it.id }) { video ->
+                                items(videos, key = { "$page:${it.id}" }) { video ->
                                     MissAvGridCard(video = video, onClick = { openDetail(video) })
                                 }
                                 item(span = { GridItemSpan(2) }) {
