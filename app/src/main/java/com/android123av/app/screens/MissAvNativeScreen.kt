@@ -157,8 +157,6 @@ private fun createMissAvWebView(
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.mediaPlaybackRequiresUserGesture = false
-    settings.loadsImagesAutomatically = false
-    settings.blockNetworkImage = true
     settings.userAgentString = MISSAV_UA
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     webChromeClient = WebChromeClient()
@@ -170,10 +168,6 @@ private fun createMissAvWebView(
             val url = request?.url?.toString().orEmpty()
             if (url.contains(".m3u8")) {
                 view?.post { onStream(url) }
-                return missAvEmptyResponse()
-            }
-            if (MISSAV_BLOCK_RE.containsMatchIn(url)) {
-                return missAvEmptyResponse()
             }
             return super.shouldInterceptRequest(view, request)
         }
@@ -343,6 +337,8 @@ fun MissAvNativeScreen() {
     /** 下一页预加载：独立离屏 WebView 后台提取入缓存，翻页秒开；
      *  前台加载/点详情时取消，不与当前页抢 WebView。 */
     fun preloadNextPage() {
+        // v1.2.9 回归修复：禁用第二 WebView 预加载，恢复 v1.2.5 单 WebView 秒加载路径
+        return
         if (page >= totalPages) return
         val nextUrl = listUrlFor(page + 1)
         if (pageCache.containsKey(nextUrl)) return
@@ -401,7 +397,7 @@ fun MissAvNativeScreen() {
             val deadline = System.currentTimeMillis() + 40_000
             var result: JSONObject? = null
             while (System.currentTimeMillis() < deadline) {
-                delay(300)
+                delay(900)
                 val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
                 val items = json.optJSONArray("items")
                 if (items != null && items.length() >= 4) {
@@ -413,7 +409,6 @@ fun MissAvNativeScreen() {
                     statusText = "正在通过站点验证，请稍候…"
                 }
             }
-            runCatching { wv.stopLoading() }
             if (result == null) {
                 isLoading = false
                 if (videos.isEmpty()) {
@@ -448,7 +443,7 @@ fun MissAvNativeScreen() {
             var detail: JSONObject? = null
             var stream: String? = null
             while (System.currentTimeMillis() < deadline) {
-                delay(300)
+                delay(900)
                 val json = unwrapJsJson(wv.evalJs(DETAIL_JS))
                 if (json != null) {
                     detail = json
@@ -460,7 +455,6 @@ fun MissAvNativeScreen() {
                 if (stream == null) stream = interceptedStream
                 if (!stream.isNullOrBlank()) break
             }
-            runCatching { wv.stopLoading() }
             resolvingTitle = null
             if (stream.isNullOrBlank()) {
                 Toast.makeText(
