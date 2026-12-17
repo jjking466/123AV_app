@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,6 +56,7 @@ import com.android123av.app.models.Video
 import com.android123av.app.models.VideoDetails
 import com.android123av.app.network.setStreamReferer
 import com.android123av.app.state.LocalFavoritesManager
+import com.android123av.app.components.PaginationComponent
 import com.android123av.app.ui.GlassChip
 import com.android123av.app.ui.GlassColors
 import com.android123av.app.ui.glassCard
@@ -216,6 +218,9 @@ fun MissAvNativeScreen() {
     var searchKeyword by remember { mutableStateOf<String?>(null) }
     var resolvingTitle by remember { mutableStateOf<String?>(null) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
+    val gridState = rememberLazyGridState()
+    // 全站统一翻页：已加载页缓存，翻回/跳页命中秒开；总页数不回退
+    val pageCache = remember { mutableMapOf<String, Pair<List<Video>, Int>>() }
 
     fun listUrl(): String {
         val base = if (searchKeyword != null) {
@@ -227,9 +232,19 @@ fun MissAvNativeScreen() {
     }
 
     fun loadList() {
+        val cacheHit = pageCache[listUrl()]
+        if (cacheHit != null) {
+            videos = cacheHit.first
+            totalPages = maxOf(totalPages, cacheHit.second, page)
+            isLoading = false
+            errorText = null
+            scope.launch { runCatching { gridState.scrollToItem(0) } }
+            return
+        }
         val wv = webView ?: return
         loadJob?.cancel()
         loadJob = scope.launch {
+            runCatching { gridState.scrollToItem(0) }
             isLoading = true
             errorText = null
             statusText = "正在通过站点验证并加载…"
@@ -275,7 +290,8 @@ fun MissAvNativeScreen() {
                 )
             }
             videos = list
-            totalPages = result.optInt("maxPage", 1).coerceAtLeast(page)
+            totalPages = maxOf(totalPages, result.optInt("maxPage", 1), page)
+            pageCache[listUrl()] = list to totalPages
             isLoading = false
         }
     }
@@ -582,6 +598,7 @@ fun MissAvNativeScreen() {
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(2),
+                                state = gridState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp
@@ -593,63 +610,16 @@ fun MissAvNativeScreen() {
                                     MissAvGridCard(video = video, onClick = { openDetail(video) })
                                 }
                                 item(span = { GridItemSpan(2) }) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .glassCapsule()
-                                                .clickable(enabled = page > 1 && !isLoading) {
-                                                    page -= 1
-                                                    loadList()
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                                    contentDescription = "上一页",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Text("上一页", style = MaterialTheme.typography.labelLarge)
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .glassCapsule(selected = true)
-                                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                                        ) {
-                                            Text(
-                                                text = "第 $page / $totalPages 页",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = Color.White
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .glassCapsule()
-                                                .clickable(enabled = page < totalPages && !isLoading) {
-                                                    page += 1
-                                                    loadList()
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("下一页", style = MaterialTheme.typography.labelLarge)
-                                                Icon(
-                                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "下一页",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
+                                    PaginationComponent(
+                                        currentPage = page,
+                                        totalPages = totalPages,
+                                        hasNextPage = page < totalPages,
+                                        hasPrevPage = page > 1,
+                                        isLoading = isLoading,
+                                        onLoadNext = { page += 1; loadList() },
+                                        onLoadPrevious = { page -= 1; loadList() },
+                                        onPageSelected = { page = it; loadList() }
+                                    )
                                 }
                             }
                             if (isLoading) {

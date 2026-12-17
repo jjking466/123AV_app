@@ -34,6 +34,8 @@ private object PaginationDefaults {
     val ErrorTextPaddingTop = 4.dp
 }
 
+/** 全站统一翻页组件：123AV 主站/分类/搜索、MissAV 与全部外部站点共用同一组件与逻辑
+ * （上一页/页码跳页/下一页、加载禁用、总页数与总条数显示一致）。 */
 @Composable
 fun PaginationComponent(
     currentPage: Int,
@@ -43,7 +45,8 @@ fun PaginationComponent(
     isLoading: Boolean = false,
     onLoadNext: () -> Unit,
     onLoadPrevious: () -> Unit,
-    onPageSelected: ((Int) -> Unit)? = null
+    onPageSelected: ((Int) -> Unit)? = null,
+    totalCount: Int = 0
 ) {
     var showPageDialog by remember { mutableStateOf(false) }
     var pageInput by remember { mutableStateOf("") }
@@ -135,6 +138,7 @@ fun PaginationComponent(
         PageDisplay(
             currentPage = currentPage,
             totalPages = totalPages,
+            totalCount = totalCount,
             isClickable = onPageSelected != null && totalPages > 1,
             onClick = { showPageDialog = true }
         )
@@ -197,6 +201,7 @@ private fun NavigationButton(
 private fun PageDisplay(
     currentPage: Int,
     totalPages: Int,
+    totalCount: Int = 0,
     isClickable: Boolean,
     onClick: () -> Unit
 ) {
@@ -223,7 +228,7 @@ private fun PageDisplay(
                     color = onContainerColor
                 )
                 Text(
-                    text = "/ $totalPages",
+                    text = if (totalCount > 0) "/ $totalPages · 共 $totalCount 条" else "/ $totalPages",
                     style = MaterialTheme.typography.bodyMedium,
                     color = onContainerColor.copy(alpha = 0.7f)
                 )

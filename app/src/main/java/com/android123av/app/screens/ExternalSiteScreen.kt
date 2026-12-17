@@ -77,6 +77,7 @@ import com.android123av.app.network.getOkHttpClient
 import com.android123av.app.network.setStreamReferer
 import com.android123av.app.state.LocalFavoritesManager
 import com.android123av.app.state.SearchHistoryManager
+import com.android123av.app.components.PaginationComponent
 import com.android123av.app.ui.GlassChip
 import com.android123av.app.ui.GlassColors
 import com.android123av.app.ui.glassCard
@@ -2957,7 +2958,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             val names = (a.queryParameterNames + b.queryParameterNames)
             return names.all { a.getQueryParameter(it) == b.getQueryParameter(it) }
         }
-        if (!sameBase(wv.url ?: "")) wv.loadUrl(base)
+        if (!sameBase(wv.url ?: "")) {
+            wv.loadUrl(base)
+            // 压缩包修复合并：loadUrl() 是异步的，过早读取 DOM 会拿到
+            // 上一页仍留在 WebView 中的列表，出现页码变化但资源不变。
+            // 给新页面留出导航/首屏渲染时间，再进入分页器轮询。
+            delay(1_200)
+        }
         val deadline = System.currentTimeMillis() + 30_000
         var lastJumpAt = 0L
         var prefSet = false
@@ -4193,60 +4200,17 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                     ExtGridCard(video = video, referer = config.baseUrl + "/", onClick = { openDetail(video) })
                                 }
                                 item(span = { GridItemSpan(2) }) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.glassCapsule()
-                                                .clickable(enabled = page > 1 && !isLoading) {
-                                                    page -= 1; loadList()
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                                    contentDescription = "上一页",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Text("上一页", style = MaterialTheme.typography.labelLarge)
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Box(
-                                            modifier = Modifier.glassCapsule(selected = true)
-                                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                                        ) {
-                                            Text(
-                                                text = if (totalCount > 0) {
-                                                    "第 $page / $totalPages 页 · 共 $totalCount 条"
-                                                } else {
-                                                    "第 $page / $totalPages 页"
-                                                },
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = Color.White
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Box(
-                                            modifier = Modifier.glassCapsule()
-                                                .clickable(enabled = page < totalPages && !isLoading) {
-                                                    page += 1; loadList()
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("下一页", style = MaterialTheme.typography.labelLarge)
-                                                Icon(
-                                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "下一页",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
+                                    PaginationComponent(
+                                        currentPage = page,
+                                        totalPages = totalPages,
+                                        hasNextPage = page < totalPages,
+                                        hasPrevPage = page > 1,
+                                        isLoading = isLoading,
+                                        onLoadNext = { page += 1; loadList() },
+                                        onLoadPrevious = { page -= 1; loadList() },
+                                        onPageSelected = { page = it; loadList() },
+                                        totalCount = totalCount
+                                    )
                                 }
                             }
                             if (isLoading) {

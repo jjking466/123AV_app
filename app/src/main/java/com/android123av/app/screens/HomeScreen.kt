@@ -236,6 +236,8 @@ fun HomeScreen(
         }
     }
 
+    // 全站统一翻页逻辑：与外部站一致的下一页预加载缓存，翻页命中秒开
+    val pageCache = remember { mutableMapOf<String, Pair<List<Video>, com.android123av.app.models.PaginationInfo>>() }
     LaunchedEffect(currentPage, selectedCategory, refreshTrigger, selectedSortOption) {
         if (selectedCategory != "未审查") {
             selectedSortOption = SortOption.RELEASE_DATE
@@ -245,11 +247,25 @@ fun HomeScreen(
         scrollToTop()
         try {
             val categoryUrl = getCategoryUrl(selectedCategory)
-            val (newVideos, paginationInfo) = fetchVideosPage20(categoryUrl, currentPage)
+            val cacheKey = "$categoryUrl|$currentPage"
+            val cached = if (refreshTrigger == 0) pageCache[cacheKey] else null
+            val (newVideos, paginationInfo) = cached ?: fetchVideosPage20(categoryUrl, currentPage)
+                .also { pageCache[cacheKey] = it }
             videos = newVideos
             hasNextPage = paginationInfo.hasNextPage
             hasPrevPage = paginationInfo.hasPrevPage
-            totalPages = paginationInfo.totalPages
+            // 总页数准确且不回退：解析偶发变小不覆盖已知真实总页数
+            totalPages = maxOf(paginationInfo.totalPages, if (currentPage == 1) 1 else totalPages)
+            // 后台预加载下一页入缓存（与外部站一致）
+            if (paginationInfo.hasNextPage) {
+                val nextKey = "$categoryUrl|${currentPage + 1}"
+                if (!pageCache.containsKey(nextKey)) {
+                    coroutineScope.launch {
+                        runCatching { fetchVideosPage20(categoryUrl, currentPage + 1) }
+                            .getOrNull()?.let { pageCache[nextKey] = it }
+                    }
+                }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "加载视频失败: ${e.message}")
             videos = emptyList()
@@ -533,7 +549,7 @@ internal fun VideoListContent(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            items(videos, key = { it.id }) { video ->
+            items(videos, key = { "$currentPage:${it.id}" }) { video ->
                 VideoItem(
                     video = video,
                     onClick = { onVideoClick(video) }
@@ -587,7 +603,7 @@ internal fun VideoGridContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(videos, key = { it.id }) { video ->
+            items(videos, key = { "$currentPage:${it.id}" }) { video ->
                 VideoCardGridItem(
                     video = video,
                     onClick = { onVideoClick(video) }
@@ -1281,7 +1297,7 @@ private fun SearchDialog(
                                             .weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        items(searchResults, key = { it.id }) { video ->
+                                        items(searchResults, key = { "$currentPage:${it.id}" }) { video ->
                                             VideoItem(
                                                 video = video,
                                                 onClick = { onVideoClick(video) }
@@ -1353,76 +1369,17 @@ private fun SearchPagination(
     onPageChange: (Int) -> Unit,
     isLoading: Boolean
 ) {
-    var showPageSelector by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(horizontal = 4.dp)
-                .glassCapsule()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    onClick = { if (currentPage > 1) onPageChange(currentPage - 1) },
-                    enabled = currentPage > 1 && !isLoading,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "上一页",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .padding(vertical = 4.dp)
-                        .glassCapsule(selected = true)
-                        .clickable { showPageSelector = true }
-                ) {
-                    Text(
-                        text = "第 $currentPage / $totalPages 页",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = { if (currentPage < totalPages) onPageChange(currentPage + 1) },
-                    enabled = currentPage < totalPages && !isLoading,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "下一页",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-    }
-
-    if (showPageSelector) {
-        PageSelectorDialog(
-            currentPage = currentPage,
-            totalPages = totalPages,
-            onDismiss = { showPageSelector = false },
-            onPageSelected = { page ->
-                onPageChange(page)
-                showPageSelector = false
-            }
-        )
-    }
+    // 全站统一：搜索翻页与主站/外部站共用同一 PaginationComponent
+    PaginationComponent(
+        currentPage = currentPage,
+        totalPages = totalPages,
+        hasNextPage = currentPage < totalPages,
+        hasPrevPage = currentPage > 1,
+        isLoading = isLoading,
+        onLoadNext = { onPageChange(currentPage + 1) },
+        onLoadPrevious = { onPageChange(currentPage - 1) },
+        onPageSelected = onPageChange
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
