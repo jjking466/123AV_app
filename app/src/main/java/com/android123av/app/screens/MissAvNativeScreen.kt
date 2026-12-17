@@ -1,6 +1,7 @@
 package com.android123av.app.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.android123av.app.R
 import com.android123av.app.VideoPlayerActivity
 import com.android123av.app.models.Video
@@ -67,6 +70,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.coroutines.resume
@@ -95,6 +99,86 @@ private val MISSAV_CATEGORIES = listOf(
 )
 
 private const val MISSAV_BASE = "https://missav.ws"
+private const val MISSAV_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+// 提速：隐藏 WebView 只需 DOM。图片/媒体/字体/广告/统计全部拦截，
+// 封面 URL 仍在 img 的 data-src/src 属性里，不受影响；
+// 详情 m3u8 请求先记录地址再拦截响应，不下载分片。
+private val MISSAV_BLOCK_RE = Regex(
+    """(?i)(doubleclick|googlesyndication|google-analytics|googletagmanager|""" +
+        """adservice|/ads?/|\.woff2?|\.ttf|\.otf|""" +
+        """\.(jpe?g|png|gif|webp|avif|svg|ico|bmp)(\?|$)|""" +
+        """\.(mp4|webm|mov|m4v|ts|m4s)(\?|$))"""
+)
+
+private fun missAvEmptyResponse() =
+    WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+
+/**
+ * 封面候选链（2026-12-17 实测）：官网封面在 fourhoi.com/{code}/cover-n.jpg，
+ * 备用域 fourhoi.mrstcdn.store 同路径同图（md5 一致），且能补 fourhoi.com
+ * 对部分条目（如 fc2-ppv-4911951-uncensored-leak）的 403。
+ * fourhoi.store 连接失败、surrit/nineyu 封面路径 403，均不接入。
+ */
+private fun missAvCoverCandidates(url: String?): List<String> {
+    val u = url?.takeIf { it.isNotBlank() } ?: return emptyList()
+    val alt = when {
+        u.contains("://fourhoi.com/") ->
+            u.replace("://fourhoi.com/", "://fourhoi.mrstcdn.store/")
+        u.contains("://fourhoi.mrstcdn.store/") ->
+            u.replace("://fourhoi.mrstcdn.store/", "://fourhoi.com/")
+        else -> null
+    }
+    return listOfNotNull(u, alt)
+}
+
+/** 封面预取：与卡片同尺寸入 Coil 缓存，列表出来封面秒出。 */
+private fun prefetchMissAvCovers(context: Context, videos: List<Video>) {
+    val loader = context.imageLoader
+    videos.take(24).forEach { v ->
+        val url = v.thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+        loader.enqueue(
+            ImageRequest.Builder(context).data(url)
+                .setHeader("Referer", "$MISSAV_BASE/")
+                .setHeader("User-Agent", MISSAV_UA)
+                .size(512, 288)
+                .build()
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun createMissAvWebView(
+    context: Context,
+    onStream: (String) -> Unit
+): WebView = WebView(context).apply {
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
+    settings.mediaPlaybackRequiresUserGesture = false
+    settings.loadsImagesAutomatically = false
+    settings.blockNetworkImage = true
+    settings.userAgentString = MISSAV_UA
+    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    webChromeClient = WebChromeClient()
+    webViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): WebResourceResponse? {
+            val url = request?.url?.toString().orEmpty()
+            if (url.contains(".m3u8")) {
+                view?.post { onStream(url) }
+                return missAvEmptyResponse()
+            }
+            if (MISSAV_BLOCK_RE.containsMatchIn(url)) {
+                return missAvEmptyResponse()
+            }
+            return super.shouldInterceptRequest(view, request)
+        }
+    }
+}
 
 private val LIST_JS = """
 (function(){
@@ -167,9 +251,12 @@ private val DETAIL_JS = """
 """.trimIndent()
 
 private suspend fun WebView.evalJs(js: String): String? =
-    suspendCancellableCoroutine { cont ->
-        evaluateJavascript(js) { value ->
-            if (cont.isActive) cont.resume(value)
+    // 单次超时：页面跳转/CF 重定向时回调可能迟迟不回，不能堵住 deadline 检查
+    withTimeoutOrNull(2_000) {
+        suspendCancellableCoroutine { cont ->
+            evaluateJavascript(js) { value ->
+                if (cont.isActive) cont.resume(value)
+            }
         }
     }
 
@@ -218,27 +305,88 @@ fun MissAvNativeScreen() {
     var searchKeyword by remember { mutableStateOf<String?>(null) }
     var resolvingTitle by remember { mutableStateOf<String?>(null) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
+    var preloadJob by remember { mutableStateOf<Job?>(null) }
     val gridState = rememberLazyGridState()
     // 全站统一翻页：已加载页缓存，翻回/跳页命中秒开；总页数不回退
     val pageCache = remember { mutableMapOf<String, Pair<List<Video>, Int>>() }
 
-    fun listUrl(): String {
+    fun listUrlFor(targetPage: Int): String {
         val base = if (searchKeyword != null) {
             "$MISSAV_BASE/cn/search/${URLEncoder.encode(searchKeyword, "UTF-8")}"
         } else {
             MISSAV_BASE + category.path
         }
-        return if (page > 1) "$base?page=$page" else base
+        return if (targetPage > 1) "$base?page=$targetPage" else base
+    }
+
+    fun listUrl(): String = listUrlFor(page)
+
+    fun parseMissAvItems(result: JSONObject): List<Video> {
+        val items = result.optJSONArray("items") ?: return emptyList()
+        val list = mutableListOf<Video>()
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            val code = o.optString("code")
+            if (code.isBlank()) continue
+            list.add(
+                Video(
+                    id = "missav_ws:$code",
+                    title = o.optString("title").ifBlank { code.uppercase() },
+                    duration = o.optString("duration"),
+                    thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() }
+                )
+            )
+        }
+        return list
+    }
+
+    /** 下一页预加载：独立离屏 WebView 后台提取入缓存，翻页秒开；
+     *  前台加载/点详情时取消，不与当前页抢 WebView。 */
+    fun preloadNextPage() {
+        if (page >= totalPages) return
+        val nextUrl = listUrlFor(page + 1)
+        if (pageCache.containsKey(nextUrl)) return
+        val currentIds = videos.map { it.id }
+        preloadJob?.cancel()
+        preloadJob = scope.launch {
+            delay(600)
+            val wv = createMissAvWebView(context) { }
+            try {
+                wv.loadUrl(nextUrl)
+                val deadline = System.currentTimeMillis() + 25_000
+                while (System.currentTimeMillis() < deadline) {
+                    delay(300)
+                    val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
+                    val items = json.optJSONArray("items")
+                    if (items == null || items.length() < 4) continue
+                    val list = parseMissAvItems(json)
+                    if (list.isNotEmpty() && list.map { it.id } != currentIds) {
+                        val mp = maxOf(totalPages, json.optInt("maxPage", 1), page + 1)
+                        pageCache[nextUrl] = list to mp
+                        prefetchMissAvCovers(context, list)
+                    }
+                    break
+                }
+            } catch (e: Exception) {
+                // 预加载失败不影响当前页
+            } finally {
+                runCatching { wv.stopLoading() }
+                runCatching { wv.destroy() }
+            }
+        }
     }
 
     fun loadList() {
+        preloadJob?.cancel()
         val cacheHit = pageCache[listUrl()]
         if (cacheHit != null) {
             videos = cacheHit.first
             totalPages = maxOf(totalPages, cacheHit.second, page)
             isLoading = false
             errorText = null
+            prefetchMissAvCovers(context, videos)
             scope.launch { runCatching { gridState.scrollToItem(0) } }
+            preloadNextPage()
             return
         }
         val wv = webView ?: return
@@ -265,6 +413,7 @@ fun MissAvNativeScreen() {
                     statusText = "正在通过站点验证，请稍候…"
                 }
             }
+            runCatching { wv.stopLoading() }
             if (result == null) {
                 isLoading = false
                 if (videos.isEmpty()) {
@@ -274,25 +423,13 @@ fun MissAvNativeScreen() {
                 }
                 return@launch
             }
-            val items = result.optJSONArray("items")!!
-            val list = mutableListOf<Video>()
-            for (i in 0 until items.length()) {
-                val o = items.optJSONObject(i) ?: continue
-                val code = o.optString("code")
-                if (code.isBlank()) continue
-                list.add(
-                    Video(
-                        id = "missav_ws:$code",
-                        title = o.optString("title").ifBlank { code.uppercase() },
-                        duration = o.optString("duration"),
-                        thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() }
-                    )
-                )
-            }
+            val list = parseMissAvItems(result)
             videos = list
             totalPages = maxOf(totalPages, result.optInt("maxPage", 1), page)
             pageCache[listUrl()] = list to totalPages
             isLoading = false
+            prefetchMissAvCovers(context, list)
+            preloadNextPage()
         }
     }
 
@@ -301,6 +438,7 @@ fun MissAvNativeScreen() {
         if (resolvingTitle != null) return
         val code = video.id.removePrefix("missav_ws:")
         val detailUrl = "$MISSAV_BASE/cn/$code"
+        preloadJob?.cancel()
         loadJob?.cancel()
         loadJob = scope.launch {
             resolvingTitle = video.title
@@ -322,6 +460,7 @@ fun MissAvNativeScreen() {
                 if (stream == null) stream = interceptedStream
                 if (!stream.isNullOrBlank()) break
             }
+            runCatching { wv.stopLoading() }
             resolvingTitle = null
             if (stream.isNullOrBlank()) {
                 Toast.makeText(
@@ -447,35 +586,9 @@ fun MissAvNativeScreen() {
             // 隐藏 WebView：过 Cloudflare 验证并供 JS 提取（共享 Cookie 会话）
             AndroidView(
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.userAgentString =
-                            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webChromeClient = WebChromeClient()
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): WebResourceResponse? {
-                                val url = request?.url?.toString().orEmpty()
-                                // 提速：拦截广告/统计/字体等非必要资源，DOM 与封面 URL 不受影响
-                                if (Regex("""(?i)(doubleclick|googlesyndication|google-analytics|googletagmanager|adservice|/ads?/|\.woff2?|\.ttf)""").containsMatchIn(url)) {
-                                    return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                                }
-                                if (url.contains(".m3u8")) {
-                                    view?.post {
-                                        if (interceptedStream == null) interceptedStream = url
-                                    }
-                                }
-                                return super.shouldInterceptRequest(view, request)
-                            }
-                        }
-                        webView = this
-                    }
+                    createMissAvWebView(ctx) { url ->
+                        if (interceptedStream == null) interceptedStream = url
+                    }.also { webView = it }
                 },
                 // 1dp 过不了 CF 验证，给真实视口藏在内容下
                 modifier = Modifier
@@ -486,6 +599,9 @@ fun MissAvNativeScreen() {
 
             LaunchedEffect(webView) {
                 if (webView != null && videos.isEmpty()) loadList()
+            }
+            DisposableEffect(Unit) {
+                onDispose { preloadJob?.cancel() }
             }
 
             if (searchOpen) {
@@ -672,6 +788,10 @@ private fun MissAvGridCard(video: Video, onClick: () -> Unit) {
     val isFavorite = remember(video.id, favVersion) {
         LocalFavoritesManager.isFavorite(video.id)
     }
+    val coverCandidates = remember(video.thumbnailUrl) {
+        missAvCoverCandidates(video.thumbnailUrl)
+    }
+    var coverAttempt by remember(video.id, video.thumbnailUrl) { mutableIntStateOf(0) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -685,18 +805,23 @@ private fun MissAvGridCard(video: Video, onClick: () -> Unit) {
                     .height(112.dp)
             ) {
                 AsyncImage(
-                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                        .data(video.thumbnailUrl)
-                        .setHeader("Referer", "https://missav.ws/")
-                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-                        .crossfade(true).build(),
+                    model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                        .data(coverCandidates.getOrNull(coverAttempt))
+                        .setHeader("Referer", "$MISSAV_BASE/")
+                        .setHeader("User-Agent", MISSAV_UA)
+                        .size(512, 288)
+                        .crossfade(false).build(),
                     contentDescription = video.title,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
                     contentScale = ContentScale.Crop,
                     placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
-                    error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant)
+                    error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
+                    onError = {
+                        // 主封面域失败自动切备用域同路径封面
+                        if (coverAttempt < coverCandidates.lastIndex) coverAttempt++
+                    }
                 )
                 if (video.duration.isNotBlank()) {
                     Box(

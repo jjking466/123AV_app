@@ -205,7 +205,7 @@ object SiteManager {
             description = "XMoreX（原生玻璃）", testPath = "/"
         ),
         VideoSite(
-            id = "javrate_com", name = "JavRate", baseUrl = "https://javrate.com",
+            id = "javrate_com", name = "JavRate", baseUrl = "https://www.javrate.com",
             description = "JavRate（原生玻璃）", testPath = "/"
         ),
         VideoSite(

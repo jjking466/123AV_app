@@ -90,6 +90,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -807,7 +808,7 @@ val XMOREX_CONFIG = ExtSiteConfig(
 
 val JAVRATE_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "javrate_com",
-    titleMain = "Jav", titleAccent = "Rate", baseUrl = "https://javrate.com", mirrors = listOf("https://www.javrate.com"),
+    titleMain = "Jav", titleAccent = "Rate", baseUrl = "https://www.javrate.com", mirrors = listOf("https://javrate.com"),
     categories = listOf(ExtCategory("全部", "/")),
     useWebViewExtract = true,
     linkRegex = """javrate\.com/([a-z0-9\-]{4,})/""",
@@ -2512,12 +2513,22 @@ private fun genericListJs(config: ExtSiteConfig): String {
   // 原站导航分类（Jable 等 WebView 站运行时提取，供栏目 chips/其他页）
   var cats=[], catSeen={};
   var navLinks=document.querySelectorAll('a[href]');
+  // JavRate 官网导航（最新更新/无码A片/日本A片/国产AV/AV女优/A片厂商/
+  // 分类找片/最多人看/中文字幕/无码破解）：路径不一定含 category/tag，
+  // 按官网导航名运行时提取真实路径，不编造 slug
+  var javrateNav={'最新更新':1,'無碼A片':1,'无码A片':1,'日本A片':1,'國產AV':1,
+    '国产AV':1,'AV女優':1,'AV女优':1,'A片廠商':1,'A片厂商':1,'分類找片':1,
+    '分类找片':1,'最多人看':1,'中文字幕':1,'無碼破解':1,'无码破解':1,
+    '有碼A片':1,'有码A片':1};
+  var isJavRate=${if (config.siteId == "javrate_com") "true" else "false"};
   for(var k=0;k<navLinks.length;k++){
     var na=navLinks[k], nhref=na.href||'', nname=(na.innerText||'').replace(/\s+/g,' ').trim();
-    if(nname.length<2||nname.length>16||junk.indexOf(nname.toLowerCase())>=0) continue;
-    if(!/\/(categories|category|tag|genre|models|actresses|star|series|channel)\//.test(nhref)) continue;
+    if(nname.length<2||nname.length>16) continue;
+    var javrateCat=isJavRate&&javrateNav[nname]&&nhref.indexOf(location.host)>=0;
+    if(!javrateCat&&junk.indexOf(nname.toLowerCase())>=0) continue;
+    if(!javrateCat&&!/\/(categories|category|tags?|genres?|models|actresses|star|series|channels?|makers?|latest-updates|most-popular|top-rated|uncensored|censored|chinese-subtitle)\//.test(nhref)) continue;
     var path=nhref.replace(/^https?:\/\/[^/]+/,'');
-    if(!path||catSeen[path]) continue;
+    if(!path||path==='/'||catSeen[path]) continue;
     catSeen[path]=1;
     cats.push({name:nname,path:path});
     if(cats.length>=40) break;
@@ -2539,9 +2550,57 @@ private fun genericListJs(config: ExtSiteConfig): String {
 }
 
 private suspend fun WebView.evalJsExt(js: String): String? =
-    suspendCancellableCoroutine { cont ->
-        evaluateJavascript(js) { value -> if (cont.isActive) cont.resume(value) }
+    // 单次超时：跳转/CF 重定向时回调迟迟不回，不能堵住轮询 deadline
+    withTimeoutOrNull(2_000) {
+        suspendCancellableCoroutine { cont ->
+            evaluateJavascript(js) { value -> if (cont.isActive) cont.resume(value) }
+        }
     }
+
+/**
+ * 隐藏提取 WebView 统一配置（JavDock/MissAV 同法提速）：
+ * 只需 DOM，拦截图片/媒体/字体/广告/统计，关图片自动加载；
+ * CF 验证资源不拦。主 WebView 与下一页预加载 WebView 共用，
+ * 预加载不再全量下载页面资源与前台抢带宽。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+private fun configureExtWebView(wv: WebView) {
+    wv.settings.javaScriptEnabled = true
+    wv.settings.domStorageEnabled = true
+    wv.settings.mediaPlaybackRequiresUserGesture = false
+    wv.settings.loadsImagesAutomatically = false
+    wv.settings.blockNetworkImage = true
+    wv.settings.userAgentString = EXT_UA
+    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+    wv.webChromeClient = WebChromeClient()
+    wv.webViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): WebResourceResponse? {
+            val u = request?.url?.toString()?.lowercase() ?: ""
+            if (u.contains("cloudflare") || u.contains("turnstile") ||
+                u.contains("challenges.")
+            ) {
+                return super.shouldInterceptRequest(view, request)
+            }
+            val block = listOf(
+                ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".ico",
+                ".mp4", ".webm", ".mov", ".m3u8", ".ts", ".m4s",
+                ".woff", ".woff2", ".ttf", ".otf",
+                "googlesyndication", "doubleclick", "google-analytics",
+                "googletagmanager", "adservice", "popads",
+                "exoclick", "juicyads", "trafficjunky", "adnxs"
+            ).any { u.contains(it) }
+            return if (block) {
+                WebResourceResponse(
+                    "text/plain", "utf-8",
+                    java.io.ByteArrayInputStream(ByteArray(0))
+                )
+            } else super.shouldInterceptRequest(view, request)
+        }
+    }
+}
 
 private fun unwrapJsJsonExt(raw: String?): JSONObject? {
     if (raw.isNullOrBlank() || raw == "null") return null
@@ -3034,13 +3093,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             val cat = category
             val kw = searchKeyword
             preloadJob = scope.launch {
+                delay(600)
                 val wv = WebView(context)
                 try {
-                    wv.settings.javaScriptEnabled = true
-                    wv.settings.domStorageEnabled = true
-                    wv.settings.userAgentString = EXT_UA
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
-                    wv.webViewClient = WebViewClient()
+                    configureExtWebView(wv)
                     val base = extListUrl(config, cat, kw, 1)
                     val json = extractLtxPage(wv, base, targetPage)
                     if (json != null) {
@@ -3056,7 +3112,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 } catch (e: Exception) {
                     // 预加载失败不影响当前页
                 } finally {
-                    wv.destroy()
+                    runCatching { wv.stopLoading() }
+                    runCatching { wv.destroy() }
                 }
             }
             return
@@ -3078,13 +3135,10 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             return
         }
         preloadJob = scope.launch {
+            delay(600)
             val wv = WebView(context)
             try {
-                wv.settings.javaScriptEnabled = true
-                wv.settings.domStorageEnabled = true
-                wv.settings.userAgentString = EXT_UA
-                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
-                wv.webViewClient = WebViewClient()
+                configureExtWebView(wv)
                 wv.loadUrl(nextUrl)
                 val deadline = System.currentTimeMillis() + 20_000
                 while (System.currentTimeMillis() < deadline) {
@@ -3125,7 +3179,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
             } catch (e: Exception) {
                 // 预加载失败不影响当前页
             } finally {
-                wv.destroy()
+                runCatching { wv.stopLoading() }
+                runCatching { wv.destroy() }
             }
         }
     }
@@ -3199,6 +3254,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     }
 
     fun loadList(force: Boolean = false) {
+        preloadJob?.cancel()
         loadJob?.cancel()
         val url = extListUrl(config, category, searchKeyword, page)
         if (!force) {
@@ -3219,6 +3275,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     // 点分页器跳页，只接受目标页内容（翻页不再是第 1 页）
                     val base = extListUrl(config, category, searchKeyword, 1)
                     val json = extractLtxPage(wv, base, page)
+                    runCatching { wv.stopLoading() }
                     if (json == null) {
                         isLoading = false
                         if (videos.isEmpty()) {
@@ -3267,10 +3324,6 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         "for(var i=0;i<bs.length;i++){var t=((bs[i].innerText||bs[i].value||'')+'').trim();" +
                         "if(t.length<=30&&/^(我已满18|已满18|进入网站|進入網站|进入|進入|同意|enter|i am over|yes|agree)/i.test(t)){bs[i].click();break;}}" +
                         "window.scrollBy(0,window.innerHeight);" +
-                        "var imgs=document.querySelectorAll('img');" +
-                        "for(var j=0;j<imgs.length;j++){imgs[j].loading='eager';" +
-                        "var ds=imgs[j].getAttribute('data-src')||imgs[j].getAttribute('data-original');" +
-                        "if(ds&&(!imgs[j].src||imgs[j].src.indexOf('data:')===0))imgs[j].src=ds;}" +
                         "return 'ok';})()"
                     )
                     val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config))) ?: continue
@@ -3287,9 +3340,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         config.kind == ExtSiteKind.JAVDB && count >= 20 && elapsed >= 500 -> true
                         config.kind == ExtSiteKind.JAVDB && count >= 12 && stablePolls >= 1 && elapsed >= 900 -> true
                         // JavDock 每页约 12 条：满页即接受，不等稳定轮次（卡验证提速）
-                        config.siteId == "javdock_com" && count >= 12 && elapsed >= 800 -> true
+                        config.siteId == "javdock_com" && count >= 12 -> true
                         config.siteId == "javdock_com" && count >= 8 &&
-                            stablePolls >= 1 && elapsed >= 1_500 -> true
+                            stablePolls >= 1 -> true
                         // LTX 封面懒加载：封面率够才接受，避免整页空白封面
                         // （真机第 3 页全空白）；等不到封面 4 秒后先出列表，
                         // 封面靠 DMM 候选兜底
@@ -3318,6 +3371,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 if (result == null && (best?.optJSONArray("items")?.length() ?: 0) >= 1) {
                     result = best
                 }
+                // 提取完成立即停载：页面后台广告/脚本不再抢带宽与 CPU
+                runCatching { wv.stopLoading() }
                 verifyVisible = false
                 if (result == null) {
                     isLoading = false
@@ -3698,9 +3753,11 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                     org.json.JSONArray(o.optString("video_options"))
                                 }.getOrNull()
                                 val opt = opts?.optString(0)?.replace("\\/", "/")
-                                    ?.trimStart('/')
+                                // 官网播放器拼法（Detail JS 实测）：
+                                // base_link + id + video_options[0]，漏 id 时
+                                // 流地址 404 黑屏转圈（FC2 条目实测）
                                 val stream = if (base.isNotBlank() && !opt.isNullOrBlank()) {
-                                    base.trimEnd('/') + "/" + opt
+                                    base + rawId + opt
                                 } else null
                                 ExtDetail(
                                     title = o.optString("title").ifBlank { video.title },
@@ -3857,39 +3914,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            settings.userAgentString = EXT_UA
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): WebResourceResponse? {
-                                    // 隐藏提取 WebView 只需 DOM：拦图片/字体/媒体/广告提速
-                                    val u = request?.url?.toString()?.lowercase() ?: ""
-                                    // CF 验证资源不拦（拦了验证永远过不了）
-                                    if (u.contains("cloudflare") || u.contains("turnstile") ||
-                                        u.contains("challenges.")
-                                    ) {
-                                        return super.shouldInterceptRequest(view, request)
-                                    }
-                                    val block = listOf(
-                                        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
-                                        ".mp4", ".m3u8", ".woff", ".woff2", ".ttf",
-                                        "googlesyndication", "doubleclick", "popads",
-                                        "exoclick", "juicyads", "trafficjunky", "adnxs"
-                                    ).any { u.contains(it) }
-                                    return if (block) {
-                                        WebResourceResponse(
-                                            "text/plain", "utf-8",
-                                            java.io.ByteArrayInputStream(ByteArray(0))
-                                        )
-                                    } else super.shouldInterceptRequest(view, request)
-                                }
-                            }
+                            configureExtWebView(this)
                             webView = this
                         }
                     },
