@@ -278,10 +278,10 @@ val JAVMOST_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "javmost_ws",
     titleMain = "Jav", titleAccent = "Most", baseUrl = "https://www.javmost.ws",
     categories = listOf(
-        ExtCategory("全部", "/"),
-        ExtCategory("有码", "/category/censored/"),
-        ExtCategory("无码", "/category/uncensored/"),
-        ExtCategory("薄码", "/category/reducing-mosaic/")
+        ExtCategory("全部", "/category/all/"),
+        ExtCategory("有码", "/category/censor/"),
+        ExtCategory("无码", "/category/uncensor/"),
+        ExtCategory("薄码", "/category/mosaic/")
     ),
     useWebViewExtract = false,
     linkRegex = """javmost\.ws/([A-Za-z0-9\-]{4,})/""",
@@ -1557,7 +1557,7 @@ private fun extractNavCategories(html: String, config: ExtSiteConfig): List<ExtC
 }
 
 private fun parseMaxPage(html: String, config: ExtSiteConfig? = null): Int {
-    var max = Regex("""/page/(\d+)/|[?&](?:page|p)=(\d+)""").findAll(html)
+    var max = Regex("""/page[-/](\d+)(?:\.html|/|\?|"|$)|[?&](?:page|p)=(\d+)""").findAll(html)
         .mapNotNull { (it.groupValues[1].ifBlank { it.groupValues[2] }).toIntOrNull() }
         .maxOrNull() ?: 1
     if (config?.siteId == "mjv001_com") {
@@ -2121,9 +2121,9 @@ private val JAVDB_LIST_JS = """
     if(out.length>=60) break;
   }
   var maxPage=1;
-  var pageLinks=document.querySelectorAll('a[href*="page="]');
+  var pageLinks=document.querySelectorAll('a[href*="page"],.pagination a[href]');
   for(var j=0;j<pageLinks.length;j++){
-    var pm=(pageLinks[j].href||'').match(/[?&]page=(\d+)/);
+    var pm=(pageLinks[j].href||'').match(/page[=\/-](\d+)/);
     if(pm) maxPage=Math.max(maxPage,parseInt(pm[1],10));
   }
   return JSON.stringify({items:out,maxPage:maxPage,title:document.title||''});
@@ -3149,6 +3149,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 resolvedCount = knownTotalCount
             }
             if (resolvedMax > knownTotalPages) knownTotalPages = resolvedMax
+        // 全站全量：官网给出总条数时按本页条数算真实总页数（第 X / XXX 页），
+        // 分页链接只露邻近页的站也不再显示假总页数
+        if (resolvedCount > 0 && list.isNotEmpty() && page == 1) {
+            val byCount = (resolvedCount + list.size - 1) / list.size
+            if (byCount > resolvedMax) { resolvedMax = byCount; knownTotalPages = byCount }
+        }
             if (resolvedCount > 0) knownTotalCount = resolvedCount
         }
         // 全站排查：官网忽略分页参数时翻页返回与上一页完全相同的内容，
@@ -3183,8 +3189,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 "mjv001_com" to "/zh/", "rouvod_xyz" to "/home",
                 "javchu_com" to "/", "legsjapan_com" to "/",
                 "kanav_ad" to "/", "someav_com" to "/cn",
-                "aplovesoon_com" to "/", "hohoj_tv" to "/",
-                "playav_tv" to "/", "javmost_ws" to "/"
+                "aplovesoon_com" to "/", "hohoj_tv" to "/" ,
+                "playav_tv" to "/"
             )
         ) totalPages = 1
         isLoading = false
@@ -3516,7 +3522,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 var json: JSONObject? = null
                 while (System.currentTimeMillis() < deadline) {
                     // 无限臀山播放页 document.write 后即有源，轮询减半提速
-                    delay(if (config.siteId == "wuxiants_com" || config.siteId == "ltxlib_dpdns") 350 else 900)
+                    delay(350)
                     val j = unwrapJsJsonExt(wv.evalJsExt(JAVDB_DETAIL_JS))
                     if (j != null && j.optString("title").isNotBlank() &&
                         !j.optString("title").contains("moment", ignoreCase = true)

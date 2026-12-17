@@ -253,7 +253,7 @@ fun MissAvNativeScreen() {
             val deadline = System.currentTimeMillis() + 40_000
             var result: JSONObject? = null
             while (System.currentTimeMillis() < deadline) {
-                delay(900)
+                delay(300)
                 val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
                 val items = json.optJSONArray("items")
                 if (items != null && items.length() >= 4) {
@@ -310,7 +310,7 @@ fun MissAvNativeScreen() {
             var detail: JSONObject? = null
             var stream: String? = null
             while (System.currentTimeMillis() < deadline) {
-                delay(900)
+                delay(300)
                 val json = unwrapJsJson(wv.evalJs(DETAIL_JS))
                 if (json != null) {
                     detail = json
@@ -462,6 +462,10 @@ fun MissAvNativeScreen() {
                                 request: WebResourceRequest?
                             ): WebResourceResponse? {
                                 val url = request?.url?.toString().orEmpty()
+                                // 提速：拦截广告/统计/字体等非必要资源，DOM 与封面 URL 不受影响
+                                if (Regex("""(?i)(doubleclick|googlesyndication|google-analytics|googletagmanager|adservice|/ads?/|\.woff2?|\.ttf)""").containsMatchIn(url)) {
+                                    return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                                }
                                 if (url.contains(".m3u8")) {
                                     view?.post {
                                         if (interceptedStream == null) interceptedStream = url
