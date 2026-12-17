@@ -1,6 +1,7 @@
 package com.android123av.app.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -35,6 +36,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -58,7 +63,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.android123av.app.R
 import com.android123av.app.VideoPlayerActivity
@@ -67,6 +75,7 @@ import com.android123av.app.models.VideoDetails
 import com.android123av.app.network.getOkHttpClient
 import com.android123av.app.network.setStreamReferer
 import com.android123av.app.state.LocalFavoritesManager
+import com.android123av.app.state.SearchHistoryManager
 import com.android123av.app.ui.GlassChip
 import com.android123av.app.ui.GlassColors
 import com.android123av.app.ui.glassCard
@@ -875,15 +884,16 @@ val WUXIANTS_CONFIG = ExtSiteConfig(
 )
 
 /**
- * 放松 Fangsung（实测 2026-12-17）：直连被地区限制 403（仅部分亚洲地区），
- * 真机 WebView 可达，走隐藏 WebView 提取原生玻璃渲染。标签分类为官网
+ * 放松 Fangsung（实测 2026-12-17）：直连 CF 403、裸域 301 回 www（非镜像，
+ * 无真实备用域名，提供自定义备用地址入口），走 WebView 提取原生玻璃渲染；
+ * 验证卡住时把提取 WebView 切可见让用户完成验证后自动继续。标签分类为官网
  * /a片/search/{标签}（地区/女优/身材/职业/玩法/特殊/剧情/关系/品质/系列），
  * 全部=/免费a片 全量分页，搜索=/?search=，详情=/{分类}/{标签}/{标题}A片/{id}，
  * 官网播放源由详情页提取。未成年暗示（少女/学生/妹妹/女儿等）与偷拍/下药类不做入口。
  */
 val FANGSUNG_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "fangsung_com",
-    titleMain = "放松", titleAccent = "Fangsung", baseUrl = "https://www.fangsung.com", mirrors = listOf("https://fangsung.com"),
+    titleMain = "放松", titleAccent = "Fangsung", baseUrl = "https://www.fangsung.com",
     categories = listOf(
         ExtCategory("全部", "/免费a片"),
         ExtCategory("地区·台湾", "/a片/search/台湾"),
@@ -968,10 +978,13 @@ val FANGSUNG_CONFIG = ExtSiteConfig(
 )
 
 /**
- * Jasna-LTX 资源库（实测 2026-12-17）：SSR 首页/详情可达，全量 9159 条，
+ * Jasna-LTX 资源库（实测 2026-12-17）：SSR 首页/详情可达，全量 9179 条
+ * （首页「全部 9179 已确认 8393 待确认 786」），每页 24 条共 383 页，
  * 列表 /movie/{番号}，分类 /?genre=cX=N（官网题材代码），女优 /?actor=，
  * 详情含封面+预览截图+资源链接；列表 API 直连被 CF 403，走 WebView 提取，
- * 无在线流时详情弹窗预览截图+跨源自动播放。
+ * 无在线流时详情弹窗预览截图+跨源自动播放。备用地址：旧站
+ * ltx.libray.workers.dev 已迁移只剩提示页、www 子域不解析，无真实镜像，
+ * 不编造；站内提供自定义备用地址入口（持久化，用户填新镜像即可切换）。
  */
 val LTXLIB_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_WEB, siteId = "ltxlib_dpdns",
@@ -1000,7 +1013,7 @@ val LTXLIB_CONFIG = ExtSiteConfig(
 
 private const val EXT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
 private fun extListUrl(config: ExtSiteConfig, category: ExtCategory, keyword: String?, page: Int): String {
     val enc = keyword?.let { URLEncoder.encode(it, "UTF-8") }
@@ -1565,17 +1578,21 @@ fun extDisplayCategories(config: ExtSiteConfig): List<ExtCategory> {
 
 /** 列表内存缓存（5 分钟）：切站/翻页回来秒开，JavDock 等 WebView 站尤其明显。 */
 object ExtListCache {
-    private data class Entry(val at: Long, val videos: List<Video>, val maxPage: Int)
+    private data class Entry(
+        val at: Long, val videos: List<Video>, val maxPage: Int, val totalCount: Int = 0
+    )
     private val map = mutableMapOf<String, Entry>()
-    fun get(key: String): Pair<List<Video>, Int>? {
+    fun get(key: String): Triple<List<Video>, Int, Int>? {
         val e = map[key] ?: return null
         if (System.currentTimeMillis() - e.at > 5 * 60_000) {
             map.remove(key); return null
         }
-        return e.videos to e.maxPage
+        return Triple(e.videos, e.maxPage, e.totalCount)
     }
-    fun put(key: String, videos: List<Video>, maxPage: Int) {
-        if (videos.isNotEmpty()) map[key] = Entry(System.currentTimeMillis(), videos, maxPage)
+    fun put(key: String, videos: List<Video>, maxPage: Int, totalCount: Int = 0) {
+        if (videos.isNotEmpty()) {
+            map[key] = Entry(System.currentTimeMillis(), videos, maxPage, totalCount)
+        }
     }
 }
 
@@ -2404,8 +2421,47 @@ private val JAVDB_DETAIL_JS = """
 })()
 """.trimIndent()
 
+/**
+ * LTX 真实总页数：官网每页 24 条，分页链接只露邻近页（旧逻辑算出第2/3页），
+ * 改用页面总数（全部 9179 条 -> 383 页）计算；分类/搜索优先用筛选总数，
+ * 无筛选总数时不拿全站总数冒充。返回 (maxPage, totalCount)。
+ */
+private fun ltxTotalPages(
+    config: ExtSiteConfig, categoryPath: String, keyword: String?,
+    json: JSONObject, fallbackMax: Int
+): Pair<Int, Int> {
+    if (config.siteId != "ltxlib_dpdns") return fallbackMax to 0
+    val filtered = json.optInt("totalFiltered", 0)
+    val all = json.optInt("totalAll", 0)
+    val total = when {
+        filtered > 0 -> filtered
+        keyword == null && categoryPath == "/" -> all
+        else -> 0
+    }
+    if (total <= 0) return fallbackMax to 0
+    val pages = (total + 23) / 24
+    return maxOf(fallbackMax, pages) to total
+}
+
+/** 封面预取：列表/下一页封面提前入 Coil 缓存，翻页封面秒出不空白。 */
+private fun prefetchCovers(context: Context, videos: List<Video>, referer: String) {
+    val loader = context.imageLoader
+    videos.take(24).forEach { v ->
+        val url = v.thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+        loader.enqueue(
+            ImageRequest.Builder(context).data(url)
+                .setHeader("Referer", referer)
+                .setHeader("User-Agent", EXT_UA)
+                .size(512, 336)
+                .build()
+        )
+    }
+}
+
 private fun genericListJs(config: ExtSiteConfig): String {
-    val pattern = config.linkRegex.replace("/", "\\/")
+    // 必须先转义反斜杠：JS 字符串里 "\d" 会被吞成 "d"，放松/SupJav 等
+    // linkRegex 含 \d 的站点详情链接全部匹配不上（放松列表为空根因）
+    val pattern = config.linkRegex.replace("\\", "\\\\").replace("/", "\\/")
     return """
 (function(){
   var seen={}, out=[];
@@ -2429,7 +2485,7 @@ private fun genericListJs(config: ExtSiteConfig): String {
     for(var i=0;i<cands.length;i++){
       var u=(cands[i]||'').trim();
       if(!u||u.indexOf('data:')===0) continue;
-      if(/logo|icon|avatar|no_image|placeholder|blank\.gif|sprite/.test(u)) continue;
+      if(/logo|icon|avatar|no_image|placeholder|blank\.gif|sprite|loading|lazy|default-cover/.test(u)) continue;
       if(u.indexOf('//')===0) u='https:'+u;
       return u;
     }
@@ -2478,6 +2534,22 @@ private fun genericListJs(config: ExtSiteConfig): String {
     if(out.length>=120) break;
   }
   var maxPage=1;
+  // 全量总数：LTX 首页「全部 9179 已确认…」/通用「共X条」/JSON total，
+  // 分页链接只露邻近几页时靠总数算真实总页数（原显示第2/3页的根因）
+  var bodyText=(document.body?document.body.innerText:'')||'';
+  function numOf(x){return parseInt((x||'').replace(/,/g,''),10)||0;}
+  var totalAll=0,totalFiltered=0;
+  var mAll=bodyText.match(/全部\s*([\d,]{3,})/);
+  if(mAll) totalAll=numOf(mAll[1]);
+  var mF=bodyText.match(/共\s*([\d,]+)\s*(?:条|部|个|件)/)
+    ||bodyText.match(/([\d,]+)\s*(?:条结果|部影片|个资源|条资源)/);
+  if(mF) totalFiltered=numOf(mF[1]);
+  if(!totalFiltered){
+    var mJ=document.documentElement.innerHTML.match(/"total(?:Count)?"\s*:\s*(\d{2,})/);
+    if(mJ) totalFiltered=parseInt(mJ[1],10)||0;
+  }
+  var thumbCount=0;
+  for(var ti=0;ti<out.length;ti++){ if(out[ti].thumb) thumbCount++; }
   var pageLinks=document.querySelectorAll('a[href*="page"],.pagination a[href],nav a[href]');
   for(var j=0;j<pageLinks.length;j++){
     var href=pageLinks[j].href||'';
@@ -2497,7 +2569,7 @@ private fun genericListJs(config: ExtSiteConfig): String {
     cats.push({name:nname,path:path});
     if(cats.length>=40) break;
   }
-  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||'',cats:cats});
+  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,title:document.title||'',cats:cats});
 })()
 """.trimIndent()
 }
@@ -2633,6 +2705,191 @@ private fun extractCode(title: String): String? =
     Regex("""(?i)\b([A-Z]{2,6}-?\d{2,5})\b""").find(title)?.groupValues?.get(1)
         ?: Regex("""(?i)\b(FC2-?PPV-?\d+)\b""").find(title)?.groupValues?.get(1)
 
+
+/**
+ * 全站统一搜索弹窗（与 123AV 主站截图格式一致）：「搜索视频」标题+关闭钮、
+ * 玻璃搜索框、搜索历史（计数/清空/历史 chips 点按搜索）。所有外部站点共用。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SiteSearchDialog(
+    siteName: String,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val history = SearchHistoryManager.searchHistory
+    BasicAlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .glassCard(28.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "搜索视频",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(40.dp).glassCircle()
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(20.dp))
+                }
+            }
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .glassSurface(RoundedCornerShape(28.dp))
+            ) {
+                TextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = {
+                        Text(
+                            "输入关键词搜索 $siteName…",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                    },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier.size(40.dp).glassCircle(tint = GlassColors.Accent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Search, contentDescription = "搜索",
+                                tint = Color.White, modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onQueryChange("") },
+                                modifier = Modifier.size(36.dp).glassCircle()
+                            ) {
+                                Icon(
+                                    Icons.Default.Clear, contentDescription = "清除",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onSearch = { if (query.isNotBlank()) onSearch(query.trim()) }
+                    ),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (history.isNotEmpty() && query.isEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.History, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "搜索历史",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier.glassCapsule(selected = true)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "${history.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.height(32.dp).glassCapsule()
+                            .clickable { SearchHistoryManager.clearSearchHistory() }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteSweep, contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "清空",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = 3
+                ) {
+                    history.take(12).forEach { item ->
+                        Row(
+                            modifier = Modifier.height(34.dp).glassCapsule()
+                                .clickable { onSearch(item) }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.History, contentDescription = null,
+                                tint = GlassColors.Accent, modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = item,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            GlassChip(
+                text = "搜索", selected = true,
+                onClick = { if (query.isNotBlank()) onSearch(query.trim()) }
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -2661,6 +2918,17 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     }
     var page by remember(config.siteId) { mutableIntStateOf(1) }
     var totalPages by remember(config.siteId) { mutableIntStateOf(1) }
+    var totalCount by remember(config.siteId) { mutableIntStateOf(0) }
+    // 自定义备用地址（LTX 无真实镜像时用户自填新镜像，持久化）
+    var customMirror by remember(config.siteId) {
+        val saved = context.getSharedPreferences("ext_mirrors", Context.MODE_PRIVATE)
+            .getString(config.siteId, null)
+        if (!saved.isNullOrBlank()) MirrorOverride.map[config.siteId] = saved
+        mutableStateOf(saved ?: "")
+    }
+    var mirrorDialogOpen by remember(config.siteId) { mutableStateOf(false) }
+    // CF 验证卡住时把隐藏提取 WebView 切可见，用户完成验证后自动继续提取
+    var verifyVisible by remember(config.siteId) { mutableStateOf(false) }
     var videos by remember(config.siteId) { mutableStateOf<List<Video>>(emptyList()) }
     var isLoading by remember(config.siteId) { mutableStateOf(true) }
     var statusText by remember(config.siteId) { mutableStateOf("正在加载…") }
@@ -2742,7 +3010,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         ))
                     }
                     if (list.isNotEmpty()) {
-                        ExtListCache.put(nextUrl, list, json.optInt("maxPage", page + 1))
+                        val (mp, tc) = ltxTotalPages(
+                            config, category.path, searchKeyword, json,
+                            json.optInt("maxPage", page + 1)
+                        )
+                        ExtListCache.put(nextUrl, list, mp, tc)
+                        prefetchCovers(context, list, config.baseUrl + "/")
                     }
                     break
                 }
@@ -2754,11 +3027,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
         }
     }
 
-    fun applyList(list: List<Video>, maxPage: Int) {
+    fun applyList(list: List<Video>, maxPage: Int, count: Int = 0) {
         ExtListCache.put(
-            extListUrl(config, category, searchKeyword, page), list, maxPage
+            extListUrl(config, category, searchKeyword, page), list, maxPage, count
         )
         videos = list
+        if (count > 0) totalCount = count
+        prefetchCovers(context, list, config.baseUrl + "/")
         // 总页数解析不到但本页条数充足时，允许继续翻页走完全部
         totalPages = if (maxPage <= page && list.size >= 12) page + 1
             else maxPage.coerceAtLeast(page)
@@ -2771,8 +3046,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
         loadJob?.cancel()
         val url = extListUrl(config, category, searchKeyword, page)
         if (!force) {
-            ExtListCache.get(url)?.let { (cached, maxPage) ->
-                applyList(cached, maxPage)
+            ExtListCache.get(url)?.let { (cached, maxPage, count) ->
+                applyList(cached, maxPage, count)
                 return
             }
         }
@@ -2801,7 +3076,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         "'input[type=submit],input[type=button],button,a');" +
                         "for(var i=0;i<bs.length;i++){var t=((bs[i].innerText||bs[i].value||'')+'').trim();" +
                         "if(t.length<=30&&/^(我已满18|已满18|进入网站|進入網站|进入|進入|同意|enter|i am over|yes|agree)/i.test(t)){bs[i].click();break;}}" +
-                        "window.scrollBy(0,window.innerHeight);return 'ok';})()"
+                        "window.scrollBy(0,window.innerHeight);" +
+                        "var imgs=document.querySelectorAll('img');" +
+                        "for(var j=0;j<imgs.length;j++){imgs[j].loading='eager';" +
+                        "var ds=imgs[j].getAttribute('data-src')||imgs[j].getAttribute('data-original');" +
+                        "if(ds&&(!imgs[j].src||imgs[j].src.indexOf('data:')===0))imgs[j].src=ds;}" +
+                        "return 'ok';})()"
                     )
                     val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config))) ?: continue
                     val items = json.optJSONArray("items")
@@ -2825,6 +3105,14 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             stablePolls >= 1 && elapsed >= 1_500 -> true
                         config.siteId == "fangsung_com" && count >= 4 &&
                             stablePolls >= 2 && elapsed >= 6_000 -> true
+                        // LTX 封面懒加载：封面率够才接受，避免整页空白封面
+                        // （真机第 3 页全空白）；等不到封面 4 秒后先出列表，
+                        // 封面靠 DMM 候选兜底
+                        config.siteId == "ltxlib_dpdns" && count >= 20 &&
+                            json.optInt("thumbCount", 0) >= count * 4 / 5 &&
+                            elapsed >= 800 -> true
+                        config.siteId == "ltxlib_dpdns" && count >= 12 &&
+                            stablePolls >= 2 && elapsed >= 4_000 -> true
                         count >= 20 && stablePolls >= 1 && elapsed >= 1_200 -> true
                         count >= 24 && stablePolls >= 1 && elapsed >= 1_400 -> true
                         count >= 12 && stablePolls >= 2 && elapsed >= 2_500 -> true
@@ -2832,18 +3120,14 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         else -> false
                     }
                     if (accept) { result = best ?: json; break }
-                    // 放松地区限制：www 域 403 时自动换裸域重试（官网 301 到 www，
-                    // 但部分地区裸域可过验证），再失败先访首页拿 Cookie 后重进分类
-                    if (config.siteId == "fangsung_com" && count == 0 && !reloaded &&
-                        elapsed > 8_000
+                    // 放松验证卡住：裸域只是 301 回 www 不是镜像，换域无用；
+                    // 把提取 WebView 切可见让用户完成 CF 验证，轮询继续，
+                    // 验证通过拿到列表后自动隐藏
+                    if (config.siteId == "fangsung_com" && count == 0 &&
+                        elapsed > 6_000
                     ) {
-                        reloaded = true
-                        statusText = "正在切换线路重试…"
-                        wv.loadUrl(
-                            if (url.startsWith("https://www.fangsung.com")) {
-                                url.replaceFirst("https://www.fangsung.com", "https://fangsung.com")
-                            } else url
-                        )
+                        verifyVisible = true
+                        statusText = "请完成页面验证，完成后自动加载…"
                     } else if (json.optString("title").contains("moment", ignoreCase = true)) {
                         statusText = "正在通过站点验证，请稍候…"
                         if (!reloaded && elapsed > 15_000 && count == 0) {
@@ -2857,12 +3141,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 if (result == null && (best?.optJSONArray("items")?.length() ?: 0) >= 1) {
                     result = best
                 }
+                verifyVisible = false
                 if (result == null) {
                     isLoading = false
                     if (videos.isEmpty()) {
                         errorText = if (config.siteId == "fangsung_com") {
-                            "放松站地区限制或验证未通过（官网仅部分亚洲地区可访问），" +
-                                "请开代理后重试或切换网页版浏览"
+                            "放松站验证未通过：点重试并在验证页完成验证，" +
+                                "或切换网页版浏览/自定义备用地址"
                         } else {
                             "原生列表加载失败（站点验证未通过或结构变化），可切换网页版浏览"
                         }
@@ -2896,7 +3181,11 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     }
                     if (cats.isNotEmpty()) ExtCategoryCache.put(config.siteId, cats)
                 }
-                applyList(list, result.optInt("maxPage", 1))
+                val (mp, tc) = ltxTotalPages(
+                    config, category.path, searchKeyword, result,
+                    result.optInt("maxPage", 1)
+                )
+                applyList(list, mp, tc)
             } else {
                 val parsed = withContext(Dispatchers.IO) {
                     if (config.kind == ExtSiteKind.HELLOAV) {
@@ -3409,6 +3698,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 ): WebResourceResponse? {
                                     // 隐藏提取 WebView 只需 DOM：拦图片/字体/媒体/广告提速
                                     val u = request?.url?.toString()?.lowercase() ?: ""
+                                    // CF 验证资源不拦（拦了验证永远过不了）
+                                    if (u.contains("cloudflare") || u.contains("turnstile") ||
+                                        u.contains("challenges.")
+                                    ) {
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
                                     val block = listOf(
                                         ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
                                         ".mp4", ".m3u8", ".woff", ".woff2", ".ttf",
@@ -3426,57 +3721,58 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             webView = this
                         }
                     },
-                    // 尺寸太小 Cloudflare 验证易失败（SupJav/Jable），给真实视口藏在内容下
-                    modifier = Modifier.size(width = 360.dp, height = 640.dp)
-                        .alpha(0.01f).align(Alignment.TopStart)
+                    // 尺寸太小 Cloudflare 验证易失败（SupJav/Jable），给真实视口藏在内容下；
+                    // 验证卡住时切全屏可见让用户手动完成验证
+                    modifier = if (verifyVisible) {
+                        Modifier.fillMaxSize().alpha(1f)
+                            .zIndex(2f)
+                    } else {
+                        Modifier.size(width = 360.dp, height = 640.dp)
+                            .alpha(0.01f).align(Alignment.TopStart)
+                    }
                 )
+            }
+
+            if (verifyVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .zIndex(3f)
+                        .align(Alignment.TopCenter)
+                        .padding(16.dp)
+                        .glassSurface(RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "请完成页面验证，完成后自动加载",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    GlassChip(text = "关闭", onClick = { verifyVisible = false })
+                }
             }
 
             LaunchedEffect(config.siteId, webView) {
                 if (videos.isEmpty() && (!config.useWebViewExtract || webView != null)) loadList()
             }
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (searchOpen) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.weight(1f).glassSurface(RoundedCornerShape(50))
-                        ) {
-                            TextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = { Text("搜索 ${config.titleMain}${config.titleAccent}…") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = {
-                                    if (searchQuery.isNotBlank()) {
-                                        searchKeyword = searchQuery.trim(); page = 1; loadList()
-                                    }
-                                }),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        GlassChip(
-                            text = "搜索", selected = true,
-                            onClick = {
-                                if (searchQuery.isNotBlank()) {
-                                    searchKeyword = searchQuery.trim(); page = 1; loadList()
-                                }
-                            }
-                        )
-                    }
-                }
+            if (searchOpen) {
+                SiteSearchDialog(
+                    siteName = config.titleMain + config.titleAccent,
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onSearch = { q ->
+                        SearchHistoryManager.addSearchHistory(q)
+                        searchQuery = q
+                        searchKeyword = q
+                        searchOpen = false
+                        page = 1; loadList()
+                    },
+                    onDismiss = { searchOpen = false }
+                )
+            }
 
+            Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
@@ -3494,7 +3790,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     }
                 }
 
-                if (config.mirrors.isNotEmpty()) {
+                if (config.mirrors.isNotEmpty() || config.siteId == "ltxlib_dpdns" ||
+                    config.siteId == "fangsung_com"
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
@@ -3509,6 +3807,19 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                 page = 1; loadList(force = true)
                             }
                         )
+                        if (config.siteId == "ltxlib_dpdns" || config.siteId == "fangsung_com") {
+                            // 无真实镜像：自定义备用地址
+                            GlassChip(
+                                text = if (customMirror.isBlank()) {
+                                    "备用地址：自定义"
+                                } else {
+                                    "备用：" + customMirror.removePrefix("https://")
+                                },
+                                selected = customMirror.isNotBlank() &&
+                                    MirrorOverride.map[config.siteId] == customMirror,
+                                onClick = { mirrorDialogOpen = true }
+                            )
+                        }
                         config.mirrors.forEach { mirror ->
                             GlassChip(
                                 text = "镜像：" + mirror.removePrefix("https://"),
@@ -3520,6 +3831,60 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                             )
                         }
                     }
+                }
+
+                if (mirrorDialogOpen) {
+                    var mirrorInput by remember(config.siteId, mirrorDialogOpen) {
+                        mutableStateOf(customMirror)
+                    }
+                    AlertDialog(
+                        onDismissRequest = { mirrorDialogOpen = false },
+                        title = { Text("自定义备用地址") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "官网暂无公开镜像（旧地址已迁移只剩提示页）。" +
+                                        "填入新镜像域名即可切换，留空恢复主站。",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                OutlinedTextField(
+                                    value = mirrorInput,
+                                    onValueChange = { mirrorInput = it },
+                                    placeholder = { Text("https://example.com") },
+                                    singleLine = true
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val raw = mirrorInput.trim().trimEnd('/')
+                                val normalized = when {
+                                    raw.isBlank() -> ""
+                                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                                    else -> "https://$raw"
+                                }
+                                customMirror = normalized
+                                context.getSharedPreferences(
+                                    "ext_mirrors", Context.MODE_PRIVATE
+                                ).edit().apply {
+                                    if (normalized.isBlank()) remove(config.siteId)
+                                    else putString(config.siteId, normalized)
+                                }.apply()
+                                if (normalized.isBlank()) {
+                                    MirrorOverride.map.remove(config.siteId)
+                                } else {
+                                    MirrorOverride.map[config.siteId] = normalized
+                                }
+                                mirrorDialogOpen = false
+                                page = 1; loadList(force = true)
+                            }) { Text("保存并切换") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { mirrorDialogOpen = false }) {
+                                Text("取消")
+                            }
+                        }
+                    )
                 }
 
                 if (config.loginUrl.isNotBlank()) {
@@ -3690,7 +4055,11 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                                 .padding(horizontal = 14.dp, vertical = 9.dp)
                                         ) {
                                             Text(
-                                                text = "第 $page / $totalPages 页",
+                                                text = if (totalCount > 0) {
+                                                    "第 $page / $totalPages 页 · 共 $totalCount 条"
+                                                } else {
+                                                    "第 $page / $totalPages 页"
+                                                },
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = Color.White
                                             )
@@ -4218,17 +4587,36 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
                     Icons.Default.PlayArrow, contentDescription = null,
                     tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(34.dp)
                 )
-                // 封面防盗链重试：带站 Referer 失败后换无 Referer 再试一次
-                // （JavDB 部分封面破图）
-                var coverRetry by remember(video.thumbnailUrl) { mutableIntStateOf(0) }
+                // 封面候选链：原站封面（带 Referer）-> 无 Referer -> DMM 长图
+                // 候选（按番号拼，LTX/JavDB 封面空白或防盗链时兜底）；
+                // 固定请求尺寸减小下载量、关 crossfade，封面出图更快
+                val coverCandidates = remember(video.id, video.thumbnailUrl) {
+                    buildList {
+                        video.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        val code = video.id.substringAfter(':')
+                        val m = Regex("""^([A-Za-z]+)-?(\d+)$""").find(code.trim())
+                        if (m != null) {
+                            val letters = m.groupValues[1].lowercase()
+                            val digits = m.groupValues[2].padStart(5, '0')
+                            for (prefix in listOf("", "1", "118")) {
+                                val did = "$prefix$letters$digits"
+                                add("https://pics.dmm.co.jp/digital/video/$did/${did}pl.jpg")
+                            }
+                        }
+                    }.distinct()
+                }
+                var coverIdx by remember(video.id, video.thumbnailUrl) {
+                    mutableIntStateOf(0)
+                }
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(video.thumbnailUrl)
+                        .data(coverCandidates.getOrNull(coverIdx))
                         .apply {
-                            if (coverRetry == 0) setHeader("Referer", referer)
+                            if (coverIdx == 0) setHeader("Referer", referer)
                         }
                         .setHeader("User-Agent", EXT_UA)
-                        .crossfade(true)
+                        .size(512, 336)
+                        .crossfade(false)
                         .build(),
                     contentDescription = video.title,
                     modifier = Modifier.fillMaxSize()
@@ -4236,7 +4624,9 @@ private fun ExtGridCard(video: Video, referer: String, onClick: () -> Unit) {
                     contentScale = ContentScale.Crop,
                     placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
                     error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
-                    onError = { if (coverRetry == 0) coverRetry = 1 }
+                    onError = {
+                        if (coverIdx < coverCandidates.lastIndex) coverIdx++
+                    }
                 )
                 if (video.playable) {
                     Box(

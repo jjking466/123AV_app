@@ -168,60 +168,74 @@ fun ExternalOtherScreen(config: ExtSiteConfig, onOpenCategory: (String) -> Unit)
     }
 }
 
-private data class ActressRank(val name: String, val slug: String, val avatar: String)
+private data class ActressRank(
+    val name: String, val slug: String, val avatar: String, val meta: String = ""
+)
 
 private val ACTRESS_JS = """
 (function(){
   var seen={}, out=[];
+  var skip={'ranking':1,'censored':1,'uncensored':1,'new':1,'recommended':1,'':1};
   var anchors=document.querySelectorAll('a[href*="/actresses/"]');
   for(var i=0;i<anchors.length;i++){
     var a=anchors[i];
-    var m=(a.href||'').match(/\/actresses\/([a-z0-9\-]+)/i);
-    if(!m||seen[m[1]]) continue;
+    // 官网演员链接是姓名本身（/cn/actresses/葉月奈穗、/cn/actresses/Natsu%20awak），
+    // 不是英文 slug；旧正则 [a-z0-9-]+ 匹配不上中文姓名链接（一直加载根因）
+    var m=(a.href||'').match(/\/actresses\/([^?#\/]+)/);
+    if(!m) continue;
+    var slug=m[1];
+    try{ slug=decodeURIComponent(slug); }catch(e){}
+    if(skip[slug.toLowerCase()]||seen[slug]) continue;
     var img=a.querySelector('img');
     var node=a,text='';
-    for(var d=0;d<3&&node;d++){ node=node.parentElement; if(node) text=node.innerText||''; if(text.trim().length>1) break; }
-    if(!img&&node) img=node.querySelector('img');
-    var lines=text.split('\n').map(function(x){return x.trim();}).filter(function(x){return x.length>0&&x.length<30;});
-    var name=(img&&img.alt)?img.alt:(lines.length?lines[0]:m[1]);
-    seen[m[1]]=1;
-    out.push({name:name,slug:m[1],avatar:img?(img.getAttribute('data-src')||img.src||''):''});
+    for(var d=0;d<4&&node;d++){
+      node=node.parentElement;
+      if(node){ text=node.innerText||''; if(!img) img=node.querySelector('img'); }
+      if(text.trim().length>1) break;
+    }
+    var lines=text.split('\n').map(function(x){return x.trim();})
+      .filter(function(x){return x.length>0&&x.length<40;});
+    var name=(img&&img.alt&&img.alt.trim())?img.alt.trim():(lines.length?lines[0]:slug);
+    // 官网卡片信息行：身高/三围/生日/作品数，取姓名后一行作副标题
+    var meta='';
+    for(var li=0;li<lines.length;li++){
+      if(lines[li]!==name&&/(cm|\d{4}-\d{2}-\d{2}|部|视频|作品)/.test(lines[li])){
+        meta=lines[li]; break;
+      }
+    }
+    var avatar='';
+    if(img){
+      var cands=[img.getAttribute('data-src'),img.getAttribute('data-original'),
+        (img.getAttribute('srcset')||'').split(',')[0].trim().split(' ')[0],img.src];
+      for(var ci=0;ci<cands.length;ci++){
+        var u=(cands[ci]||'').trim();
+        if(u&&u.indexOf('data:')!==0&&!/placeholder|blank|loading/i.test(u)){ avatar=u; break; }
+      }
+    }
+    seen[slug]=1;
+    out.push({name:name,slug:slug,avatar:avatar,meta:meta});
     if(out.length>=60) break;
   }
   return JSON.stringify({items:out,title:document.title||''});
 })()
 """.trimIndent()
 
+// 官网导航结构：女优一览 / 女优排行（旧推荐/有码/无码/新人/月排名为臆测路径）
 private val MISSAV_ACTRESS_TABS: List<Pair<String, List<String>>> = listOf(
-    "推荐" to listOf(
-        "https://missav.ws/cn/actresses",
-        "https://missav.ws/cn/actresses/recommended"
+    "女优一览" to listOf(
+        "https://missav.ws/cn/actresses"
     ),
-    "有码" to listOf(
-        "https://missav.ws/cn/actresses/censored",
-        "https://missav.ws/cn/actresses?type=censored",
-        "https://missav.ws/cn/censored/actresses"
-    ),
-    "无码" to listOf(
-        "https://missav.ws/cn/actresses/uncensored",
-        "https://missav.ws/cn/actresses?type=uncensored",
-        "https://missav.ws/cn/uncensored/actresses"
-    ),
-    "新人" to listOf(
-        "https://missav.ws/cn/actresses/new",
-        "https://missav.ws/cn/new-actresses",
-        "https://missav.ws/cn/actresses?sort=new"
-    ),
-    "月排名" to listOf(
-        "https://missav.ws/cn/actresses/ranking?period=month",
-        "https://missav.ws/cn/actresses/monthly-ranking",
-        "https://missav.ws/cn/actresses/ranking"
+    "女优排行" to listOf(
+        "https://missav.ws/cn/actresses/ranking",
+        "https://missav.ws/cn/ranking/actresses",
+        "https://missav.ws/cn/actresses?sort=monthly_views"
     )
 )
 
 /**
- * MissAV 演员介绍（JavDB 同款）：推荐/有码/无码/新人/月排名 tabs，
- * 头像网格+姓名，点按进演员作品页。数据经隐藏 WebView 提取 MissAV 演员页。
+ * MissAV 演员介绍（按官网结构）：女优一览/女优排行 tabs，头像网格+姓名+
+ * 信息行（身高/生日/作品数），排行带名次徽标，点按进演员作品页。
+ * 数据经隐藏 WebView 提取官网演员页。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -242,14 +256,15 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                     settings.domStorageEnabled = true
                     settings.userAgentString =
                         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                            "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()
                     webViewClient = WebViewClient()
                     webView = this
                 }
             },
-            modifier = Modifier.size(1.dp).alpha(0.01f).align(Alignment.TopStart)
+            // 1dp WebView 过不了 CF 验证（一直加载根因之一），给真实视口藏在内容下
+            modifier = Modifier.size(width = 360.dp, height = 640.dp).alpha(0.01f).align(Alignment.TopStart)
         )
         LaunchedEffect(webView, selectedTab, retry) {
             val wv = webView ?: return@LaunchedEffect
@@ -259,7 +274,7 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                 return@LaunchedEffect
             }
             actresses = emptyList()
-            status = "正在加载${selectedTab}演员…"
+            status = "正在加载${selectedTab}…"
             suspend fun eval(js: String): JSONObject? {
                 val raw = suspendCancellableCoroutine<String?> { cont ->
                     wv.evaluateJavascript(js) { v -> if (cont.isActive) cont.resume(v) }
@@ -273,19 +288,34 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
             for (url in candidates) {
                 if (actresses.isNotEmpty()) break
                 wv.loadUrl(url)
-                val deadline = System.currentTimeMillis() + 20_000
+                val startedAt = System.currentTimeMillis()
+                val deadline = startedAt + 15_000
                 while (System.currentTimeMillis() < deadline && actresses.isEmpty()) {
-                    delay(700)
+                    delay(350)
                     wv.evaluateJavascript(
-                        "(function(){window.scrollTo(0,document.body.scrollHeight);return 'ok';})()",
+                        "(function(){window.scrollBy(0,window.innerHeight);" +
+                            "var imgs=document.querySelectorAll('img');" +
+                            "for(var j=0;j<imgs.length;j++){imgs[j].loading='eager';" +
+                            "var ds=imgs[j].getAttribute('data-src');" +
+                            "if(ds&&(!imgs[j].src||imgs[j].src.indexOf('data:')===0))imgs[j].src=ds;}" +
+                            "return 'ok';})()",
                         null
                     )
                     val json = eval(ACTRESS_JS) ?: continue
                     val items = json.optJSONArray("items") ?: continue
-                    if (items.length() >= 4) {
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    val verifying = json.optString("title")
+                        .contains("moment", ignoreCase = true)
+                    // 页面已加载却无演员条目：路径不对，提前换下一候选，
+                    // 不再每候选等满 20 秒（推荐一直加载根因）
+                    if (!verifying && items.length() == 0 && elapsed > 5_000) break
+                    if (items.length() >= 4 || (items.length() >= 1 && elapsed > 6_000)) {
                         val list = (0 until items.length()).mapNotNull { i ->
                             val o = items.optJSONObject(i) ?: return@mapNotNull null
-                            ActressRank(o.optString("name"), o.optString("slug"), o.optString("avatar"))
+                            ActressRank(
+                                o.optString("name"), o.optString("slug"),
+                                o.optString("avatar"), o.optString("meta")
+                            )
                         }.filter { it.name.isNotBlank() && it.slug.isNotBlank() }
                         if (list.isNotEmpty()) {
                             actresses = list
@@ -296,7 +326,7 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                 }
             }
             if (actresses.isEmpty()) {
-                status = "${selectedTab}演员加载失败（站点验证未通过或路径变化），可重试"
+                status = "${selectedTab}加载失败（站点验证未通过或路径变化），可重试"
             }
         }
 
@@ -356,7 +386,10 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                         Box(
                             modifier = Modifier.fillMaxWidth().glassCard(20.dp)
                                 .clickable {
-                                    onOpenCategory(actress.name, "/cn/actresses/${actress.slug}")
+                                    onOpenCategory(
+                                        actress.name,
+                                        "/cn/actresses/" + android.net.Uri.encode(actress.slug)
+                                    )
                                 }
                                 .padding(12.dp)
                         ) {
@@ -374,7 +407,7 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                                         modifier = Modifier.size(64.dp).clip(CircleShape),
                                         contentScale = ContentScale.Crop
                                     )
-                                    if (selectedTab == "月排名") {
+                                    if (selectedTab == "女优排行") {
                                         Box(
                                             modifier = Modifier.size(24.dp).clip(CircleShape)
                                                 .background(GlassColors.Accent),
@@ -398,6 +431,15 @@ fun MissAvOtherScreen(onOpenCategory: (String, String) -> Unit) {
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (actress.meta.isNotBlank()) {
+                                    Text(
+                                        text = actress.meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

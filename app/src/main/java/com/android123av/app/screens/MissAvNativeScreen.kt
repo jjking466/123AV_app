@@ -437,7 +437,7 @@ fun MissAvNativeScreen() {
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.userAgentString =
                             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                                "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
@@ -457,8 +457,9 @@ fun MissAvNativeScreen() {
                         webView = this
                     }
                 },
+                // 1dp 过不了 CF 验证，给真实视口藏在内容下
                 modifier = Modifier
-                    .size(1.dp)
+                    .size(width = 360.dp, height = 640.dp)
                     .alpha(0.01f)
                     .align(Alignment.TopStart)
             )
@@ -467,56 +468,24 @@ fun MissAvNativeScreen() {
                 if (webView != null && videos.isEmpty()) loadList()
             }
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (searchOpen) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .glassSurface(RoundedCornerShape(50))
-                        ) {
-                            TextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = { Text("搜索 MissAV…") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = {
-                                    if (searchQuery.isNotBlank()) {
-                                        searchKeyword = searchQuery.trim()
-                                        page = 1
-                                        loadList()
-                                    }
-                                }),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        GlassChip(
-                            text = "搜索",
-                            selected = true,
-                            onClick = {
-                                if (searchQuery.isNotBlank()) {
-                                    searchKeyword = searchQuery.trim()
-                                    page = 1
-                                    loadList()
-                                }
-                            }
-                        )
-                    }
-                }
+            if (searchOpen) {
+                SiteSearchDialog(
+                    siteName = "MissAV",
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onSearch = { q ->
+                        com.android123av.app.state.SearchHistoryManager.addSearchHistory(q)
+                        searchQuery = q
+                        searchKeyword = q
+                        searchOpen = false
+                        page = 1
+                        loadList()
+                    },
+                    onDismiss = { searchOpen = false }
+                )
+            }
 
+            Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -745,7 +714,7 @@ private fun MissAvGridCard(video: Video, onClick: () -> Unit) {
                     model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                         .data(video.thumbnailUrl)
                         .setHeader("Referer", "https://missav.ws/")
-                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
+                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
                         .crossfade(true).build(),
                     contentDescription = video.title,
                     modifier = Modifier
