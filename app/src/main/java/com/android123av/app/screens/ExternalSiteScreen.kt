@@ -905,6 +905,25 @@ val LTXLIB_CONFIG = ExtSiteConfig(
     pageStyle = "query_page"
 )
 
+/** 收藏出处：按收藏 ID 的站点前缀还原站名（无前缀为 123AV 主站）。 */
+fun favoriteSourceName(videoId: String): String {
+    val prefix = videoId.substringBefore(":", "")
+    if (prefix.isBlank() || prefix == videoId) return "123AV"
+    if (prefix == "missav_ws") return "MissAV"
+    val all = listOf(
+        JAVDB_CONFIG, APLOVESOON_CONFIG, HOHOJ_CONFIG, MJV_CONFIG, JABLE_CONFIG,
+        JAVGURU_CONFIG, JAVDOCK_CONFIG, JAVMOST_CONFIG, COSPLAYTELE_CONFIG,
+        ROUVOD_CONFIG, SUPJAV_CONFIG, JAVCHU_CONFIG, COSER_CONFIG, WUMAOBI_CONFIG,
+        COSPURI_CONFIG, LEGSJAPAN_CONFIG, JAVBUS_CONFIG, KISSJAV_CONFIG,
+        KANAV_CONFIG, PORNBEST_CONFIG, HPJAV_CONFIG, JAV777_CONFIG,
+        HELLOAVGIRLS_CONFIG, PORNA91_CONFIG, DFJAV_CONFIG, SOMEAV_CONFIG,
+        PORN87_CONFIG, PLAYAV_CONFIG, VJ69_CONFIG, AIRAV_CONFIG, XMOREX_CONFIG,
+        JAVRATE_CONFIG, WUXIANTS_CONFIG, LTXLIB_CONFIG
+    )
+    return all.firstOrNull { it.siteId == prefix }
+        ?.let { it.titleMain + it.titleAccent } ?: prefix
+}
+
 private const val EXT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -2394,7 +2413,7 @@ private fun ltxTotalPages(
     config: ExtSiteConfig, categoryPath: String, keyword: String?,
     json: JSONObject, fallbackMax: Int
 ): Pair<Int, Int> {
-    if (config.siteId != "ltxlib_dpdns") return fallbackMax to 0
+    if (config.siteId != "ltxlib_dpdns") return fallbackMax to json.optInt("totalFiltered", 0)
     val filtered = json.optInt("totalFiltered", 0)
     val all = json.optInt("totalAll", 0)
     val total = when {
@@ -2561,11 +2580,17 @@ private fun genericListJs(config: ExtSiteConfig): String {
   }
   var thumbCount=0;
   for(var ti=0;ti<out.length;ti++){ if(out[ti].thumb) thumbCount++; }
-  var pageLinks=document.querySelectorAll('a[href*="page"],.pagination a[href],nav a[href]');
+  var pageLinks=document.querySelectorAll('a[href*="page"],.pagination a[href],nav a[href],a[rel="next"],a[rel="prev"]');
+  var nextHref='',prevHref='';
   for(var j=0;j<pageLinks.length;j++){
-    var href=pageLinks[j].href||'';
+    var pl=pageLinks[j], href=pl.href||'';
     var pm=href.match(/page[=\/](\d+)/)||href.match(/\/(\d+)\/?(?:\?[^/]*)?$/);
     if(pm) maxPage=Math.max(maxPage,parseInt(pm[1],10));
+    var ptxt=(pl.innerText||pl.getAttribute('aria-label')||pl.title||'').replace(/\s+/g,' ').trim();
+    var rel=(pl.getAttribute('rel')||'').toLowerCase();
+    if(!nextHref&&(rel==='next'||/^(下一页|下一頁|下页|next|›|»|>|→)$/i.test(ptxt))) nextHref=href;
+    if(!prevHref&&(rel==='prev'||/^(上一页|上一頁|上页|prev|previous|‹|«|<|←)$/i.test(ptxt))) prevHref=href;
+    if(/^(尾页|尾頁|末页|末頁|last)$/i.test(ptxt)&&pm) maxPage=Math.max(maxPage,parseInt(pm[1],10));
   }
   // 原站导航分类（Jable 等 WebView 站运行时提取，供栏目 chips/其他页）
   var cats=[], catSeen={};
@@ -2601,7 +2626,7 @@ private fun genericListJs(config: ExtSiteConfig): String {
     if(sumM){ if(!pagerCurrent) pagerCurrent=parseInt(sumM[1],10)||0;
       pagerTotal=parseInt(sumM[2],10)||0; }
   }
-  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,pagerCurrent:pagerCurrent,pagerTotal:pagerTotal,title:document.title||'',cats:cats});
+  return JSON.stringify({items:out,maxPage:maxPage,totalAll:totalAll,totalFiltered:totalFiltered,thumbCount:thumbCount,pagerCurrent:pagerCurrent,pagerTotal:pagerTotal,title:document.title||'',cats:cats,href:location.href,nextHref:nextHref,prevHref:prevHref});
 })()
 """.trimIndent()
 }
@@ -2989,6 +3014,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var mirrorDialogOpen by remember(config.siteId) { mutableStateOf(false) }
     // CF 验证卡住时把隐藏提取 WebView 切可见，用户完成验证后自动继续提取
     var verifyVisible by remember(config.siteId) { mutableStateOf(false) }
+    // 官网下一页真实 href（XMoreX/JavRate 首页 ?page= 可能被忽略，
+    // 翻页按官网分页链接走，不猜参数）；key=分类|搜索|页码
+    val nextHrefByPage = remember(config.siteId) { mutableMapOf<String, String>() }
     var videos by remember(config.siteId) { mutableStateOf<List<Video>>(emptyList()) }
     var isLoading by remember(config.siteId) { mutableStateOf(true) }
     var statusText by remember(config.siteId) { mutableStateOf("正在加载…") }
@@ -3329,14 +3357,36 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     applyList(parseExtItems(json), mp, tc)
                     return@launch
                 }
-                wv.loadUrl(url)
+                // 翻页优先走官网上一页提取到的下一页真实链接
+                val navKey = category.path + "|" + (searchKeyword ?: "") + "|" + (page - 1)
+                val targetUrl = if (page > 1) {
+                    nextHrefByPage[navKey]?.takeIf { it.isNotBlank() } ?: url
+                } else url
+                val prevIds = videos.map { it.id }
+                val prevFirstCode = videos.firstOrNull()?.id
+                    ?.substringAfter(":", "")?.lowercase()
+                wv.loadUrl(targetUrl)
                 val startAt = System.currentTimeMillis()
-                val deadline = startAt + 30_000
+                var deadline = startAt + 30_000
                 var result: JSONObject? = null
                 var best: JSONObject? = null
                 var stablePolls = 0
                 var lastCount = -1
                 var reloaded = false
+                var retriedSamePage = false
+                fun normUrl(u: String) = u.trimEnd('/').lowercase()
+                fun navigated(json: JSONObject): Boolean {
+                    if (page <= 1 || prevIds.isEmpty()) return true
+                    val href = json.optString("href")
+                    val cur = wv.url ?: href
+                    // 已到达目标页，或 URL 已变化且首条不同（官网重定向改写参数）
+                    if (normUrl(cur) == normUrl(targetUrl) ||
+                        normUrl(href) == normUrl(targetUrl)) return true
+                    val first = json.optJSONArray("items")?.optJSONObject(0)
+                        ?.optString("code")?.lowercase()
+                    return first != null && first != prevFirstCode &&
+                        normUrl(cur) != normUrl(extListUrl(config, category, searchKeyword, page - 1))
+                }
                 while (System.currentTimeMillis() < deadline) {
                     // 轮询 350ms（原 WebView 站 700ms）：JavDock 等卡验证站提速
                     delay(350)
@@ -3353,6 +3403,17 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config))) ?: continue
                     val items = json.optJSONArray("items")
                     val count = items?.length() ?: 0
+                    // 导航校验：page>1 时旧 DOM（上一页）不进 best、不接受。
+                    // 旧逻辑只看条数稳定，第2页未加载完就把第1页当第2页，
+                    // 触发相同页误判「无更多分页」（XMoreX/JavRate/SupJav 真机）
+                    val navOk = navigated(json)
+                    if (!navOk) {
+                        stablePolls = 0; lastCount = -1
+                        if (System.currentTimeMillis() - startAt > 8_000 &&
+                            json.optString("title").contains("moment", ignoreCase = true)
+                        ) verifyVisible = true
+                        continue
+                    }
                     if (count > (best?.optJSONArray("items")?.length() ?: 0)) best = json
                     val elapsed = System.currentTimeMillis() - startAt
                     // 条数稳定才接受：旧逻辑 count>=12 立即接受，Jable 等站
@@ -3381,12 +3442,34 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         count >= 4 && stablePolls >= 2 && elapsed > 12_000 -> true
                         else -> false
                     }
-                    if (accept) { result = best ?: json; break }
+                    if (accept) {
+                        val cand = best ?: json
+                        val candIds = (0 until (cand.optJSONArray("items")?.length() ?: 0))
+                            .mapNotNull { i ->
+                                cand.optJSONArray("items")?.optJSONObject(i)
+                                    ?.optString("code")?.takeIf { it.isNotBlank() }
+                                    ?.let { "${config.siteId}:$it" }
+                            }
+                        if (page > 1 && prevIds.isNotEmpty() && candIds == prevIds &&
+                            !retriedSamePage
+                        ) {
+                            // 相同页先强制重载重试一次，不直接判定无更多分页
+                            retriedSamePage = true
+                            best = null; stablePolls = 0; lastCount = -1
+                            deadline = System.currentTimeMillis() + 25_000
+                            statusText = "正在加载下一页…"
+                            wv.loadUrl(targetUrl)
+                            continue
+                        }
+                        result = cand; break
+                    }
                     if (json.optString("title").contains("moment", ignoreCase = true)) {
                         statusText = "正在通过站点验证，请稍候…"
-                        if (!reloaded && elapsed > 15_000 && count == 0) {
+                        // 卡验证 8 秒切可见让用户完成，完成后自动继续提取
+                        if (elapsed > 8_000) verifyVisible = true
+                        if (!reloaded && !verifyVisible && elapsed > 15_000 && count == 0) {
                             reloaded = true
-                            wv.loadUrl(url)
+                            wv.loadUrl(targetUrl)
                         }
                     } else if (elapsed > 15_000) {
                         statusText = "加载较慢，可继续等待或打开网页版"
@@ -3431,6 +3514,9 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         if (name.isBlank() || path.isBlank()) null else ExtCategory(name, path)
                     }
                     if (cats.isNotEmpty()) ExtCategoryCache.put(config.siteId, cats)
+                }
+                result.optString("nextHref").takeIf { it.isNotBlank() }?.let { nh ->
+                    nextHrefByPage[category.path + "|" + (searchKeyword ?: "") + "|" + page] = nh
                 }
                 val (mp, tc) = ltxTotalPages(
                     config, category.path, searchKeyword, result,

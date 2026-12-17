@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.imageLoader
@@ -103,19 +104,6 @@ private const val MISSAV_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-// 提速：隐藏 WebView 只需 DOM。图片/媒体/字体/广告/统计全部拦截，
-// 封面 URL 仍在 img 的 data-src/src 属性里，不受影响；
-// 详情 m3u8 请求先记录地址再拦截响应，不下载分片。
-private val MISSAV_BLOCK_RE = Regex(
-    """(?i)(doubleclick|googlesyndication|google-analytics|googletagmanager|""" +
-        """adservice|/ads?/|\.woff2?|\.ttf|\.otf|""" +
-        """\.(jpe?g|png|gif|webp|avif|svg|ico|bmp)(\?|$)|""" +
-        """\.(mp4|webm|mov|m4v|ts|m4s)(\?|$))"""
-)
-
-private fun missAvEmptyResponse() =
-    WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
-
 /**
  * 封面候选链（2026-12-17 实测）：官网封面在 fourhoi.com/{code}/cover-n.jpg，
  * 备用域 fourhoi.mrstcdn.store 同路径同图（md5 一致），且能补 fourhoi.com
@@ -158,6 +146,7 @@ private fun createMissAvWebView(
     settings.domStorageEnabled = true
     settings.mediaPlaybackRequiresUserGesture = false
     settings.userAgentString = MISSAV_UA
+    CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     webChromeClient = WebChromeClient()
     webViewClient = object : WebViewClient() {
@@ -183,15 +172,13 @@ private val LIST_JS = """
   var anchors=document.querySelectorAll('a[href]');
   for(var i=0;i<anchors.length;i++){
     var a=anchors[i];
-    var m=(a.href||'').match(/missav\.ws\/cn\/([a-z0-9][a-z0-9\-_]*)\/?(\?.*)?$/i);
+    var m=(a.href||'').match(/missav\.[a-z]+\/cn\/([a-z0-9][a-z0-9\-_]*)\/?(\?.*)?$/i);
     if(!m) continue;
     var code=m[1].toLowerCase();
     if(skip[code]||seen[code]) continue;
     var img=a.querySelector('img');
-    if(!img) continue;
-    var thumb=img.getAttribute('data-src')||img.src||'';
-    if(!thumb) continue;
-    var title=(img.alt||a.getAttribute('title')||'').trim();
+    var thumb=img?(img.getAttribute('data-src')||img.getAttribute('data-original')||img.src||''):'';
+    var title=((img&&img.alt)||a.getAttribute('title')||'').trim();
     var node=a, cardText='';
     for(var d=0;d<5&&node;d++){ node=node.parentElement; if(node) cardText=node.innerText||''; if(cardText.length>title.length+4) break; }
     if(!title){
@@ -299,6 +286,8 @@ fun MissAvNativeScreen() {
     var searchKeyword by remember { mutableStateOf<String?>(null) }
     var resolvingTitle by remember { mutableStateOf<String?>(null) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
+    // CF 验证卡住时把隐藏 WebView 切全屏可见，用户完成验证后自动继续提取
+    var verifyVisible by remember { mutableStateOf(false) }
     var preloadJob by remember { mutableStateOf<Job?>(null) }
     val gridState = rememberLazyGridState()
     // 全站统一翻页：已加载页缓存，翻回/跳页命中秒开；总页数不回退
@@ -394,21 +383,33 @@ fun MissAvNativeScreen() {
             statusText = "正在通过站点验证并加载…"
             interceptedStream = null
             wv.loadUrl(listUrl())
-            val deadline = System.currentTimeMillis() + 40_000
+            val startAt = System.currentTimeMillis()
+            var deadline = startAt + 60_000
             var result: JSONObject? = null
+            var reloaded = false
             while (System.currentTimeMillis() < deadline) {
-                delay(900)
+                delay(600)
                 val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
                 val items = json.optJSONArray("items")
                 if (items != null && items.length() >= 4) {
                     result = json
                     break
                 }
+                val elapsed = System.currentTimeMillis() - startAt
                 val title = json.optString("title")
                 if (title.contains("moment", ignoreCase = true)) {
                     statusText = "正在通过站点验证，请稍候…"
+                    // 隐藏 WebView 过不了 CF 时切可见手动完成（v1.2.9 真机卡验证）
+                    if (elapsed > 8_000) verifyVisible = true
+                } else if (elapsed > 12_000 && !reloaded && !verifyVisible) {
+                    // 非验证页但无条目：重载一次并延长等待
+                    reloaded = true
+                    deadline = System.currentTimeMillis() + 40_000
+                    wv.loadUrl(listUrl())
                 }
             }
+            verifyVisible = false
+            runCatching { CookieManager.getInstance().flush() }
             if (result == null) {
                 isLoading = false
                 if (videos.isEmpty()) {
@@ -584,12 +585,33 @@ fun MissAvNativeScreen() {
                         if (interceptedStream == null) interceptedStream = url
                     }.also { webView = it }
                 },
-                // 1dp 过不了 CF 验证，给真实视口藏在内容下
-                modifier = Modifier
-                    .size(width = 360.dp, height = 640.dp)
-                    .alpha(0.01f)
-                    .align(Alignment.TopStart)
+                // 1dp 过不了 CF 验证，给真实视口藏在内容下；
+                // 验证卡住时切全屏可见让用户手动完成，完成后自动加载
+                modifier = if (verifyVisible) {
+                    Modifier.fillMaxSize().alpha(1f).zIndex(2f)
+                } else {
+                    Modifier
+                        .size(width = 360.dp, height = 640.dp)
+                        .alpha(0.01f)
+                        .align(Alignment.TopStart)
+                }
             )
+            if (verifyVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().zIndex(3f)
+                        .align(Alignment.TopCenter).padding(16.dp)
+                        .glassSurface(RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "请完成页面验证，完成后自动加载",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    GlassChip(text = "关闭", onClick = { verifyVisible = false })
+                }
+            }
 
             LaunchedEffect(webView) {
                 if (webView != null && videos.isEmpty()) loadList()

@@ -2,6 +2,7 @@ package com.android123av.app.screens
 
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -18,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,6 +35,23 @@ import com.android123av.app.state.OfflineAccountManager
 import com.android123av.app.ui.GlassButton
 import com.android123av.app.ui.GlassColors
 import com.android123av.app.ui.glassCard
+
+/** 收藏出处徽标：显示该视频是从哪个站点收藏的。 */
+@Composable
+private fun FavoriteSourceBadge(video: Video, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = "来源：" + favoriteSourceName(video.id),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White
+        )
+    }
+}
 
 /**
  * 本地收藏页：收藏归属当前离线账号（多账号隔离）；
@@ -150,6 +170,10 @@ fun FavoritesScreen(
                     items(favoriteVideos, key = { it.id }) { video ->
                         Box {
                             VideoItem(video = video, onClick = { onVideoClick(video) })
+                            FavoriteSourceBadge(
+                                video,
+                                Modifier.align(Alignment.TopStart).padding(8.dp)
+                            )
                             IconButton(
                                 onClick = { LocalFavoritesManager.remove(video.id) },
                                 modifier = Modifier.align(Alignment.TopEnd)
@@ -173,6 +197,10 @@ fun FavoritesScreen(
                     items(favoriteVideos, key = { it.id }) { video ->
                         Box {
                             VideoCardGridItem(video = video, onClick = { onVideoClick(video) })
+                            FavoriteSourceBadge(
+                                video,
+                                Modifier.align(Alignment.TopStart).padding(8.dp)
+                            )
                             IconButton(
                                 onClick = { LocalFavoritesManager.remove(video.id) },
                                 modifier = Modifier.align(Alignment.TopEnd)
