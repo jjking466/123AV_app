@@ -8,6 +8,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -105,6 +106,16 @@ private const val MISSAV_UA =
         "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
 /**
+ * WebView UA 必须与真机 WebView 内核对齐（v1.3.1 MissAV 卡验证修复）：
+ * 写死 Chrome/131+Pixel 8 与真机内核版本/Client Hints 不一致，
+ * Cloudflare 指纹核对不过、验证反复。改用系统默认 UA 只去掉 wv 标记。
+ */
+internal fun alignedWebViewUa(context: Context): String =
+    runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+        ?.replace("; wv", "")?.replace("Version/4.0 ", "")
+        ?.takeIf { it.isNotBlank() } ?: MISSAV_UA
+
+/**
  * 封面候选链（2026-12-17 实测）：官网封面在 fourhoi.com/{code}/cover-n.jpg，
  * 备用域 fourhoi.mrstcdn.store 同路径同图（md5 一致），且能补 fourhoi.com
  * 对部分条目（如 fc2-ppv-4911951-uncensored-leak）的 403。
@@ -145,7 +156,10 @@ private fun createMissAvWebView(
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.mediaPlaybackRequiresUserGesture = false
-    settings.userAgentString = MISSAV_UA
+    settings.userAgentString = alignedWebViewUa(context)
+    settings.loadsImagesAutomatically = true
+    settings.blockNetworkImage = false
+    settings.javaScriptCanOpenWindowsAutomatically = true
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     webChromeClient = WebChromeClient()
@@ -196,7 +210,11 @@ private val LIST_JS = """
     var pm=(pageLinks[j].href||'').match(/[?&]page=(\d+)/);
     if(pm) maxPage=Math.max(maxPage,parseInt(pm[1],10));
   }
-  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||''});
+  var bt=(document.body?document.body.innerText:'')||'';
+  var challenge=!!document.querySelector('#challenge-form,.cf-turnstile,iframe[src*="challenges.cloudflare.com"],script[src*="challenge-platform"]')
+    ||/just a moment|verify you are human|checking your browser/i.test(document.title+' '+bt.slice(0,2000))
+    ||bt.indexOf('确认您是真人')>=0||bt.indexOf('正在验证')>=0;
+  return JSON.stringify({items:out,maxPage:maxPage,title:document.title||'',url:location.href,challenge:challenge});
 })()
 """.trimIndent()
 
@@ -288,6 +306,7 @@ fun MissAvNativeScreen() {
     var loadJob by remember { mutableStateOf<Job?>(null) }
     // CF 验证卡住时把隐藏 WebView 切全屏可见，用户完成验证后自动继续提取
     var verifyVisible by remember { mutableStateOf(false) }
+    var verifyDismissed by remember { mutableStateOf(false) }
     var preloadJob by remember { mutableStateOf<Job?>(null) }
     val gridState = rememberLazyGridState()
     // 全站统一翻页：已加载页缓存，翻回/跳页命中秒开；总页数不回退
@@ -382,30 +401,38 @@ fun MissAvNativeScreen() {
             errorText = null
             statusText = "正在通过站点验证并加载…"
             interceptedStream = null
+            verifyDismissed = false
+            verifyVisible = false
             wv.loadUrl(listUrl())
             val startAt = System.currentTimeMillis()
             var deadline = startAt + 60_000
             var result: JSONObject? = null
-            var reloaded = false
+            var verifyShownAt = 0L
             while (System.currentTimeMillis() < deadline) {
                 delay(600)
-                val json = unwrapJsJson(wv.evalJs(LIST_JS)) ?: continue
-                val items = json.optJSONArray("items")
+                val elapsed = System.currentTimeMillis() - startAt
+                val json = unwrapJsJson(wv.evalJs(LIST_JS))
+                val items = json?.optJSONArray("items")
                 if (items != null && items.length() >= 4) {
                     result = json
                     break
                 }
-                val elapsed = System.currentTimeMillis() - startAt
-                val title = json.optString("title")
-                if (title.contains("moment", ignoreCase = true)) {
+                // v1.3.1：切可见不再只认标题含 moment（真机 v1.3.0 验证页
+                // 始终不弹、只剩转圈）。无条目超 6 秒无条件切全屏可见，
+                // 让用户完成验证；JS 返回空也走这里，不再 continue 跳过计时。
+                // 也不再自动重载：重载会重置 CF 验证、越刷越卡。
+                if (elapsed > 6_000 && !verifyDismissed) {
+                    if (!verifyVisible) {
+                        verifyVisible = true
+                        verifyShownAt = System.currentTimeMillis()
+                        // 给手动完成验证留足时间
+                        deadline = maxOf(deadline, verifyShownAt + 90_000)
+                    }
+                    statusText = "请在页面中完成验证，完成后自动加载…"
+                } else if (json?.optBoolean("challenge") == true ||
+                    json?.optString("title")?.contains("moment", ignoreCase = true) == true
+                ) {
                     statusText = "正在通过站点验证，请稍候…"
-                    // 隐藏 WebView 过不了 CF 时切可见手动完成（v1.2.9 真机卡验证）
-                    if (elapsed > 8_000) verifyVisible = true
-                } else if (elapsed > 12_000 && !reloaded && !verifyVisible) {
-                    // 非验证页但无条目：重载一次并延长等待
-                    reloaded = true
-                    deadline = System.currentTimeMillis() + 40_000
-                    wv.loadUrl(listUrl())
                 }
             }
             verifyVisible = false
@@ -439,8 +466,10 @@ fun MissAvNativeScreen() {
         loadJob = scope.launch {
             resolvingTitle = video.title
             interceptedStream = null
+            verifyDismissed = false
             wv.loadUrl(detailUrl)
-            val deadline = System.currentTimeMillis() + 30_000
+            val detailStartAt = System.currentTimeMillis()
+            var deadline = detailStartAt + 30_000
             var detail: JSONObject? = null
             var stream: String? = null
             while (System.currentTimeMillis() < deadline) {
@@ -455,7 +484,15 @@ fun MissAvNativeScreen() {
                 }
                 if (stream == null) stream = interceptedStream
                 if (!stream.isNullOrBlank()) break
+                // 详情卡验证同样切可见，不再只等超时跳网页版
+                if (System.currentTimeMillis() - detailStartAt > 6_000 &&
+                    !verifyDismissed && !verifyVisible
+                ) {
+                    verifyVisible = true
+                    deadline = maxOf(deadline, System.currentTimeMillis() + 90_000)
+                }
             }
+            verifyVisible = false
             resolvingTitle = null
             if (stream.isNullOrBlank()) {
                 Toast.makeText(
@@ -609,7 +646,7 @@ fun MissAvNativeScreen() {
                         "请完成页面验证，完成后自动加载",
                         style = MaterialTheme.typography.labelLarge
                     )
-                    GlassChip(text = "关闭", onClick = { verifyVisible = false })
+                    GlassChip(text = "关闭", onClick = { verifyVisible = false; verifyDismissed = true })
                 }
             }
 

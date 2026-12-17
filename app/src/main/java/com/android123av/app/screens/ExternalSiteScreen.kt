@@ -2651,7 +2651,7 @@ private fun configureExtWebView(wv: WebView) {
     wv.settings.mediaPlaybackRequiresUserGesture = false
     wv.settings.loadsImagesAutomatically = true
     wv.settings.blockNetworkImage = false
-    wv.settings.userAgentString = EXT_UA
+    wv.settings.userAgentString = alignedWebViewUa(wv.context)
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
     wv.webChromeClient = WebChromeClient()
     wv.webViewClient = WebViewClient()
@@ -3014,6 +3014,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
     var mirrorDialogOpen by remember(config.siteId) { mutableStateOf(false) }
     // CF 验证卡住时把隐藏提取 WebView 切可见，用户完成验证后自动继续提取
     var verifyVisible by remember(config.siteId) { mutableStateOf(false) }
+    var verifyDismissed by remember(config.siteId) { mutableStateOf(false) }
     // 官网下一页真实 href（XMoreX/JavRate 首页 ?page= 可能被忽略，
     // 翻页按官网分页链接走，不猜参数）；key=分类|搜索|页码
     val nextHrefByPage = remember(config.siteId) { mutableMapOf<String, String>() }
@@ -3365,6 +3366,8 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 val prevIds = videos.map { it.id }
                 val prevFirstCode = videos.firstOrNull()?.id
                     ?.substringAfter(":", "")?.lowercase()
+                verifyDismissed = false
+                verifyVisible = false
                 wv.loadUrl(targetUrl)
                 val startAt = System.currentTimeMillis()
                 var deadline = startAt + 30_000
@@ -3372,7 +3375,6 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                 var best: JSONObject? = null
                 var stablePolls = 0
                 var lastCount = -1
-                var reloaded = false
                 var retriedSamePage = false
                 fun normUrl(u: String) = u.trimEnd('/').lowercase()
                 fun navigated(json: JSONObject): Boolean {
@@ -3400,7 +3402,18 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         "window.scrollBy(0,window.innerHeight);" +
                         "return 'ok';})()"
                     )
-                    val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config))) ?: continue
+                    val json = unwrapJsJsonExt(wv.evalJsExt(if (config.kind == ExtSiteKind.JAVDB) JAVDB_LIST_JS else genericListJs(config)))
+                    if (json == null) {
+                        // JS 返回空也不能跳过计时：超 8 秒切可见完成验证
+                        if (System.currentTimeMillis() - startAt > 8_000 && !verifyDismissed) {
+                            if (!verifyVisible) {
+                                verifyVisible = true
+                                deadline = maxOf(deadline, System.currentTimeMillis() + 60_000)
+                            }
+                            statusText = "请在页面中完成验证，完成后自动加载…"
+                        }
+                        continue
+                    }
                     val items = json.optJSONArray("items")
                     val count = items?.length() ?: 0
                     // 导航校验：page>1 时旧 DOM（上一页）不进 best、不接受。
@@ -3409,9 +3422,12 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                     val navOk = navigated(json)
                     if (!navOk) {
                         stablePolls = 0; lastCount = -1
-                        if (System.currentTimeMillis() - startAt > 8_000 &&
-                            json.optString("title").contains("moment", ignoreCase = true)
-                        ) verifyVisible = true
+                        if (System.currentTimeMillis() - startAt > 8_000 && !verifyDismissed) {
+                            if (!verifyVisible) {
+                                verifyVisible = true
+                                deadline = maxOf(deadline, System.currentTimeMillis() + 60_000)
+                            }
+                        }
                         continue
                     }
                     if (count > (best?.optJSONArray("items")?.length() ?: 0)) best = json
@@ -3463,14 +3479,16 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         }
                         result = cand; break
                     }
-                    if (json.optString("title").contains("moment", ignoreCase = true)) {
-                        statusText = "正在通过站点验证，请稍候…"
-                        // 卡验证 8 秒切可见让用户完成，完成后自动继续提取
-                        if (elapsed > 8_000) verifyVisible = true
-                        if (!reloaded && !verifyVisible && elapsed > 15_000 && count == 0) {
-                            reloaded = true
-                            wv.loadUrl(targetUrl)
+                    if (count == 0 && elapsed > 8_000 && !verifyDismissed) {
+                        // 不再只认标题含 moment（MissAV v1.3.0 真机验证页不弹）；
+                        // 无条目超 8 秒切可见，也不再自动重载重置 CF 验证
+                        if (!verifyVisible) {
+                            verifyVisible = true
+                            deadline = maxOf(deadline, System.currentTimeMillis() + 60_000)
                         }
+                        statusText = "请在页面中完成验证，完成后自动加载…"
+                    } else if (json.optString("title").contains("moment", ignoreCase = true)) {
+                        statusText = "正在通过站点验证，请稍候…"
                     } else if (elapsed > 15_000) {
                         statusText = "加载较慢，可继续等待或打开网页版"
                     }
@@ -4068,7 +4086,7 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         "请完成页面验证，完成后自动加载",
                         style = MaterialTheme.typography.labelLarge
                     )
-                    GlassChip(text = "关闭", onClick = { verifyVisible = false })
+                    GlassChip(text = "关闭", onClick = { verifyVisible = false; verifyDismissed = true })
                 }
             }
 
@@ -4754,9 +4772,13 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                                     }
                                 }
                             )
+                            // 读 version 感知切换，否则 chip 状态不刷新/回退
+                            val detailFav = remember(video.id, LocalFavoritesManager.version) {
+                                LocalFavoritesManager.isFavorite(video.id)
+                            }
                             GlassChip(
-                                text = if (LocalFavoritesManager.isFavorite(video.id)) "已收藏" else "收藏",
-                                selected = LocalFavoritesManager.isFavorite(video.id),
+                                text = if (detailFav) "已收藏" else "收藏",
+                                selected = detailFav,
                                 onClick = { LocalFavoritesManager.toggle(video) }
                             )
                             GlassChip(

@@ -544,6 +544,10 @@ fun VideoPlayerScreen(
                 }
                 
                 isFavourite = favouriteStatusDeferred.await()
+                // 已收藏但时长没存上时回填，收藏页时长看得见
+                videoDetails?.duration?.let {
+                    LocalFavoritesManager.updateDurationIfBlank(video.id, it)
+                }
 
                 WatchHistoryManager.addWatchHistory(
                     videoId = videoIdValue,
@@ -970,10 +974,10 @@ fun VideoPlayerScreen(
                                         isTogglingFavourite = true
                                         try {
                                             val realId = videoDetails?.realId ?: video.id
-                                            LocalFavoritesManager.toggle(video)
+                                            val nowFavourite = LocalFavoritesManager.toggle(video.copy(duration = video.duration.ifBlank { videoDetails?.duration ?: "" }))
                                             val success = true
                                             if (success) {
-                                                isFavourite = !isFavourite
+                                                isFavourite = nowFavourite
                                                 Toast.makeText(context, if (isFavourite) "已添加到收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 Toast.makeText(context, "操作失败，请重试", Toast.LENGTH_SHORT).show()
@@ -1151,10 +1155,10 @@ fun VideoPlayerScreen(
                                                 isTogglingFavourite = true
                                                 try {
                                                     val realId = videoDetails?.realId ?: video.id
-                                                    LocalFavoritesManager.toggle(video)
+                                                    val nowFavourite = LocalFavoritesManager.toggle(video.copy(duration = video.duration.ifBlank { videoDetails?.duration ?: "" }))
                                             val success = true
                                                     if (success) {
-                                                        isFavourite = !isFavourite
+                                                        isFavourite = nowFavourite
                                                         Toast.makeText(context, if (isFavourite) "已添加到收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         Toast.makeText(context, "操作失败，请重试", Toast.LENGTH_SHORT).show()
@@ -1248,10 +1252,10 @@ fun VideoPlayerScreen(
                                                     isTogglingFavourite = true
                                                     try {
                                                         val realId = videoDetails?.realId ?: video.id
-                                                        LocalFavoritesManager.toggle(video)
+                                                        val nowFavourite = LocalFavoritesManager.toggle(video.copy(duration = video.duration.ifBlank { videoDetails?.duration ?: "" }))
                                             val success = true
                                                         if (success) {
-                                                            isFavourite = !isFavourite
+                                                            isFavourite = nowFavourite
                                                             Toast.makeText(
                                                                 context,
                                                                 if (isFavourite) "已添加到收藏" else "已取消收藏",
@@ -1441,10 +1445,10 @@ fun VideoPlayerScreen(
                                                 isTogglingFavourite = true
                                                 try {
                                                     val realId = videoDetails?.realId ?: video.id
-                                                    LocalFavoritesManager.toggle(video)
+                                                    val nowFavourite = LocalFavoritesManager.toggle(video.copy(duration = video.duration.ifBlank { videoDetails?.duration ?: "" }))
                                             val success = true
                                                     if (success) {
-                                                        isFavourite = !isFavourite
+                                                        isFavourite = nowFavourite
                                                         Toast.makeText(context, if (isFavourite) "已添加到收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         Toast.makeText(context, "操作失败，请重试", Toast.LENGTH_SHORT).show()
@@ -1532,10 +1536,10 @@ fun VideoPlayerScreen(
                                                 isTogglingFavourite = true
                                                 try {
                                                     val realId = videoDetails?.realId ?: video.id
-                                                    LocalFavoritesManager.toggle(video)
+                                                    val nowFavourite = LocalFavoritesManager.toggle(video.copy(duration = video.duration.ifBlank { videoDetails?.duration ?: "" }))
                                             val success = true
                                                     if (success) {
-                                                        isFavourite = !isFavourite
+                                                        isFavourite = nowFavourite
                                                         Toast.makeText(
                                                             context,
                                                             if (isFavourite) "已添加到收藏" else "已取消收藏",

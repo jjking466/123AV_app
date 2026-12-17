@@ -41,8 +41,19 @@ object LocalFavoritesManager {
 
     fun isFavorite(videoId: String): Boolean = load(currentKey()).any { it.id == videoId }
 
+    private var lastToggleId: String? = null
+    private var lastToggleAt = 0L
+
     /** 切换收藏，返回切换后是否已收藏。 */
     fun toggle(video: Video): Boolean {
+        // 防重复触发：嵌套 clickable/连点在 400ms 内二次 toggle 会把
+        // 刚切换的状态自动回退（真机反馈），直接返回当前状态
+        val now = System.currentTimeMillis()
+        if (video.id == lastToggleId && now - lastToggleAt < 400) {
+            return isFavorite(video.id)
+        }
+        lastToggleId = video.id
+        lastToggleAt = now
         val key = currentKey()
         val list = load(key).toMutableList()
         val existing = list.indexOfFirst { it.id == video.id }
@@ -78,6 +89,17 @@ object LocalFavoritesManager {
         }
         if (added > 0) { save(key, list); version++ }
         return added
+    }
+
+    /** 已收藏条目时长为空时回填（收藏时详情未加载完时长没存上）。 */
+    fun updateDurationIfBlank(videoId: String, duration: String) {
+        if (duration.isBlank()) return
+        val key = currentKey()
+        val list = load(key)
+        val idx = list.indexOfFirst { it.id == videoId && it.duration.isBlank() }
+        if (idx < 0) return
+        save(key, list.mapIndexed { i, v -> if (i == idx) v.copy(duration = duration) else v })
+        version++
     }
 
     fun remove(videoId: String) {

@@ -131,9 +131,8 @@ fun MissAvWebScreen() {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
-                        settings.userAgentString =
-                            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                        // UA 与真机内核对齐，避免 CF 指纹核对不过反复验证
+                        settings.userAgentString = alignedWebViewUa(ctx)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {

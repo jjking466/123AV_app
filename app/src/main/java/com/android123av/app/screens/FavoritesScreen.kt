@@ -1,6 +1,12 @@
 package com.android123av.app.screens
 
 import android.content.Intent
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -53,6 +59,51 @@ private fun FavoriteSourceBadge(video: Video, modifier: Modifier = Modifier) {
     }
 }
 
+/** 收藏时长徽标：时长必须看得见，无时长显示 --:--。 */
+@Composable
+private fun FavoriteDurationBadge(video: Video, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.78f))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = "时长 " + video.duration.ifBlank { "--:--" },
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+    }
+}
+
+/** 红色呼吸灯边框：边框透明度与粗细周期脉动。 */
+@Composable
+private fun Modifier.breathingRedBorder(): Modifier {
+    val transition = rememberInfiniteTransition(label = "favBreath")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "favBreathAlpha"
+    )
+    val width by transition.animateFloat(
+        initialValue = 1.5f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "favBreathWidth"
+    )
+    return this.border(
+        width.dp, Color(0xFFE53935).copy(alpha = alpha), RoundedCornerShape(20.dp)
+    )
+}
+
 /**
  * 本地收藏页：收藏归属当前离线账号（多账号隔离）；
  * 未登录为访客收藏，注册/登录后自动合并进账号。
@@ -64,7 +115,15 @@ fun FavoritesScreen(
     onVideoClick: (Video) -> Unit
 ) {
     val context = LocalContext.current
-    var viewMode by remember { mutableStateOf(ViewMode.LIST) }
+    // 视图切换持久化：旧 remember 切走再回来/重组就回退列表（真机反馈）
+    val viewPrefs = remember {
+        context.getSharedPreferences("fav_view", android.content.Context.MODE_PRIVATE)
+    }
+    var viewMode by remember {
+        mutableStateOf(
+            if (viewPrefs.getString("mode", "list") == "grid") ViewMode.GRID else ViewMode.LIST
+        )
+    }
     val username = OfflineAccountManager.currentUsername
     // 读 version / username 感知收藏与账号变化
     val favoritesVersion = LocalFavoritesManager.version
@@ -90,6 +149,9 @@ fun FavoritesScreen(
                 actions = {
                     IconButton(onClick = {
                         viewMode = if (viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
+                        viewPrefs.edit()
+                            .putString("mode", if (viewMode == ViewMode.GRID) "grid" else "list")
+                            .apply()
                     }) {
                         Icon(
                             imageVector = if (viewMode == ViewMode.LIST)
@@ -168,12 +230,15 @@ fun FavoritesScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(favoriteVideos, key = { it.id }) { video ->
-                        Box {
+                        Box(modifier = Modifier.breathingRedBorder()) {
                             VideoItem(video = video, onClick = { onVideoClick(video) })
-                            FavoriteSourceBadge(
-                                video,
-                                Modifier.align(Alignment.TopStart).padding(8.dp)
-                            )
+                            Column(
+                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FavoriteSourceBadge(video)
+                                FavoriteDurationBadge(video)
+                            }
                             IconButton(
                                 onClick = { LocalFavoritesManager.remove(video.id) },
                                 modifier = Modifier.align(Alignment.TopEnd)
@@ -195,12 +260,15 @@ fun FavoritesScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(favoriteVideos, key = { it.id }) { video ->
-                        Box {
+                        Box(modifier = Modifier.breathingRedBorder()) {
                             VideoCardGridItem(video = video, onClick = { onVideoClick(video) })
-                            FavoriteSourceBadge(
-                                video,
-                                Modifier.align(Alignment.TopStart).padding(8.dp)
-                            )
+                            Column(
+                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FavoriteSourceBadge(video)
+                                FavoriteDurationBadge(video)
+                            }
                             IconButton(
                                 onClick = { LocalFavoritesManager.remove(video.id) },
                                 modifier = Modifier.align(Alignment.TopEnd)
