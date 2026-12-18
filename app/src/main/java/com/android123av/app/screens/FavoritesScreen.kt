@@ -20,6 +20,10 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Folder
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -95,6 +99,103 @@ private fun Modifier.breathingRedBorder(): Modifier {
         )
 }
 
+
+/**
+ * JavDB 同步收藏文件夹卡：与收藏卡同款液态玻璃 + 红色呼吸灯边框，
+ * 显示同步数量，点进文件夹看已收藏视频。
+ */
+@Composable
+private fun JavDbFolderCard(count: Int, onClick: () -> Unit) {
+    val context = LocalContext.current
+    Box(modifier = Modifier.breathingRedBorder()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassCard(20.dp)
+                .clickable {
+                    com.android123av.app.utils.HapticUtils.vibrateClick(context)
+                    onClick()
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF2E4A7A), Color(0xFF4A6FA5), Color(0xFF7A4A6B))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Folder,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.size(64.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "$count 部",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = "JavDB 收藏",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Text(
+                    text = "同步于 JavDB · 点按查看",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** 单张收藏卡（来源徽标 + 删除钮 + 红色呼吸灯边框），列表/网格共用。 */
+@Composable
+private fun FavoriteCard(video: Video, grid: Boolean, onVideoClick: (Video) -> Unit) {
+    Box(modifier = Modifier.breathingRedBorder()) {
+        if (grid) {
+            VideoCardGridItem(video = video, onClick = { onVideoClick(video) })
+        } else {
+            VideoItem(video = video, onClick = { onVideoClick(video) })
+        }
+        Column(
+            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FavoriteSourceBadge(video)
+        }
+        IconButton(
+            onClick = { LocalFavoritesManager.remove(video.id) },
+            modifier = Modifier.align(Alignment.TopEnd)
+        ) {
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = "取消收藏",
+                tint = Color.White
+            )
+        }
+    }
+}
+
 /**
  * 本地收藏页：收藏归属当前离线账号（多账号隔离）；
  * 未登录为访客收藏，注册/登录后自动合并进账号。
@@ -121,17 +222,38 @@ fun FavoritesScreen(
     val favoriteVideos = remember(username, favoritesVersion) {
         LocalFavoritesManager.favorites()
     }
+    // 同步于 JavDB 的收藏收进文件夹，本地收藏直接显示
+    val javDbSyncedIds = remember(username, favoritesVersion) {
+        LocalFavoritesManager.javDbSyncedIds()
+    }
+    val javDbVideos = favoriteVideos.filter { it.id in javDbSyncedIds }
+    val localVideos = favoriteVideos.filter { it.id !in javDbSyncedIds }
+    var showJavDbFolder by remember { mutableStateOf(false) }
+    // 文件夹内删空后自动退回收藏页
+    LaunchedEffect(javDbVideos.isEmpty()) {
+        if (javDbVideos.isEmpty()) showJavDbFolder = false
+    }
+    BackHandler(enabled = showJavDbFolder) { showJavDbFolder = false }
 
     Scaffold(
         modifier = modifier,
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (showJavDbFolder) {
+                        IconButton(onClick = { showJavDbFolder = false }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "返回收藏")
+                        }
+                    }
+                },
                 title = {
                     Column {
-                        Text("收藏")
+                        Text(if (showJavDbFolder) "JavDB 收藏" else "收藏")
                         Text(
-                            if (username != null) "离线账号：$username" else "访客收藏（未登录）",
+                            if (showJavDbFolder) "同步于 JavDB · ${javDbVideos.size} 部"
+                            else if (username != null) "离线账号：$username"
+                            else "访客收藏（未登录）",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -160,7 +282,7 @@ fun FavoritesScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            if (username == null) {
+            if (username == null && !showJavDbFolder) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -215,59 +337,37 @@ fun FavoritesScreen(
                         )
                     }
                 }
-            } else if (viewMode == ViewMode.LIST) {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    items(favoriteVideos, key = { it.id }) { video ->
-                        Box(modifier = Modifier.breathingRedBorder()) {
-                            VideoItem(video = video, onClick = { onVideoClick(video) })
-                            Column(
-                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FavoriteSourceBadge(video)
-                            }
-                            IconButton(
-                                onClick = { LocalFavoritesManager.remove(video.id) },
-                                modifier = Modifier.align(Alignment.TopEnd)
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "取消收藏",
-                                    tint = Color.White
-                                )
+            } else {
+                val shownVideos = if (showJavDbFolder) javDbVideos else localVideos
+                val showFolderCard = !showJavDbFolder && javDbVideos.isNotEmpty()
+                if (viewMode == ViewMode.LIST) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        if (showFolderCard) {
+                            item(key = "javdb_folder") {
+                                JavDbFolderCard(javDbVideos.size) { showJavDbFolder = true }
                             }
                         }
+                        items(shownVideos, key = { it.id }) { video ->
+                            FavoriteCard(video, grid = false, onVideoClick = onVideoClick)
+                        }
                     }
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(favoriteVideos, key = { it.id }) { video ->
-                        Box(modifier = Modifier.breathingRedBorder()) {
-                            VideoCardGridItem(video = video, onClick = { onVideoClick(video) })
-                            Column(
-                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FavoriteSourceBadge(video)
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (showFolderCard) {
+                            item(key = "javdb_folder") {
+                                JavDbFolderCard(javDbVideos.size) { showJavDbFolder = true }
                             }
-                            IconButton(
-                                onClick = { LocalFavoritesManager.remove(video.id) },
-                                modifier = Modifier.align(Alignment.TopEnd)
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "取消收藏",
-                                    tint = Color.White
-                                )
-                            }
+                        }
+                        items(shownVideos, key = { it.id }) { video ->
+                            FavoriteCard(video, grid = true, onVideoClick = onVideoClick)
                         }
                     }
                 }

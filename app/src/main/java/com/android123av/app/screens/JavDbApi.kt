@@ -354,15 +354,37 @@ object JavDbApi {
                     val code = m.optString("number").ifBlank { m.optString("code") }
                         .ifBlank { m.optString("id") }
                     if (code.isBlank() || !seen.add(code)) continue
+                    if (out.isEmpty()) {
+                        // 只记字段名不记值，定位封面/时长字段真实命名
+                        AppLog.info("JavDB", "同步条目字段 " + m.keys().asSequence().joinToString(","))
+                    }
+                    // API 时长多为分钟数（纯数字），格式化为 m:ss，避免徽标只显示孤立数字
+                    val rawDuration = m.optString("duration").trim()
+                    val minutes = rawDuration.toIntOrNull()
+                    val duration = when {
+                        minutes == null -> rawDuration
+                        minutes <= 0 -> ""
+                        minutes >= 60 -> "%d:%02d:00".format(minutes / 60, minutes % 60)
+                        else -> "%d:00".format(minutes)
+                    }
+                    val cover = listOf(
+                        "cover_url", "cover", "thumb_url", "thumbnail_url",
+                        "image_url", "poster_url", "thumb", "image", "poster"
+                    ).firstNotNullOfOrNull { key ->
+                        m.optString(key).takeIf { it.isNotBlank() }
+                    }?.let { url ->
+                        when {
+                            url.startsWith("//") -> "https:$url"
+                            url.startsWith("/") -> "https://javdb.com$url"
+                            else -> url
+                        }
+                    }
                     out.add(
                         Video(
                             id = "javdb_com:$code",
                             title = m.optString("title").ifBlank { code },
-                            duration = m.optString("duration"),
-                            thumbnailUrl = m.optString("cover_url")
-                                .ifBlank { m.optString("cover") }
-                                .ifBlank { m.optString("thumb_url") }
-                                .takeIf { it.isNotBlank() }
+                            duration = duration,
+                            thumbnailUrl = cover
                         )
                     )
                 }
