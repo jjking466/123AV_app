@@ -94,15 +94,12 @@ fun MyApplicationApp() {
     val appState = rememberAppState()
     val userState = rememberUserState()
     val selectedSite by SiteManager.selectedSite.collectAsState()
-    val isMissAv = selectedSite.id == "missav_ws"
     val extConfig = when (selectedSite.id) {
         "javdb_com" -> JAVDB_CONFIG
         "aplovesoon_com" -> APLOVESOON_CONFIG
         "hohoj_tv" -> HOHOJ_CONFIG
         "mjv001_com" -> MJV_CONFIG
-        "jable_tv" -> JABLE_CONFIG
         "jav_guru" -> JAVGURU_CONFIG
-        "javdock_com" -> JAVDOCK_CONFIG
         "javmost_ws" -> JAVMOST_CONFIG
         "cosplaytele_com" -> COSPLAYTELE_CONFIG
         "rouvod_xyz" -> ROUVOD_CONFIG
@@ -126,8 +123,6 @@ fun MyApplicationApp() {
         "playav_tv" -> PLAYAV_CONFIG
         "69vj_com" -> VJ69_CONFIG
         "airav_io" -> AIRAV_CONFIG
-        "xmorex_com" -> XMOREX_CONFIG
-        "javrate_com" -> JAVRATE_CONFIG
         "wuxiants_com" -> WUXIANTS_CONFIG
         "ltxlib_dpdns" -> LTXLIB_CONFIG
         else -> null
@@ -170,8 +165,7 @@ fun MyApplicationApp() {
     Box(modifier = Modifier.fillMaxSize().nestedScroll(navScrollConnection)) {
         Box(modifier = Modifier.fillMaxSize()) {
         when (appState.currentDestination.value) {
-            AppDestinations.HOME -> if (isMissAv) MissAvNativeScreen()
-            else if (extConfig != null) ExternalSiteScreen(extConfig) else HomeScreen(
+            AppDestinations.HOME -> if (extConfig != null) ExternalSiteScreen(extConfig) else HomeScreen(
                 onVideoClick = { video ->
                     val intent = Intent(context, VideoPlayerActivity::class.java)
                     intent.putExtra("video", video)
@@ -185,13 +179,7 @@ fun MyApplicationApp() {
                     context.startActivity(intent)
                 }
             )
-            AppDestinations.SEARCH -> if (isMissAv) MissAvOtherScreen(
-                onOpenCategory = { name, path ->
-                    MissAvCategoryTrigger.request(name, path)
-                    appState.navigateTo(AppDestinations.HOME)
-                }
-            )
-            else if (extConfig != null) ExternalOtherScreen(
+            AppDestinations.SEARCH -> if (extConfig != null) ExternalOtherScreen(
                 config = extConfig,
                 onOpenCategory = { path ->
                     ExtCategoryTrigger.request(extConfig.siteId, path)

@@ -220,25 +220,6 @@ val MJV_CONFIG = ExtSiteConfig(
     pageStyle = "mjv_list"
 )
 
-val JABLE_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "jable_tv",
-    titleMain = "Jable", titleAccent = ".TV", baseUrl = "https://jable.tv",
-    categories = listOf(
-        ExtCategory("全部", "/latest-updates/"),
-        ExtCategory("最新", "/new-release/"),
-        ExtCategory("热门", "/hot/"),
-        ExtCategory("最近更新", "/latest-updates/"),
-        ExtCategory("中文字幕", "/categories/chinese-subtitle/"),
-        ExtCategory("有码", "/categories/censored/"),
-        ExtCategory("无码", "/categories/uncensored/")
-    ),
-    useWebViewExtract = true,
-    linkRegex = """/videos/([a-z0-9\-]+)/""",
-    detailPath = "/videos/{id}/",
-    searchPath = "/search/{q}/",
-    pageStyle = "kvs_page"
-)
-
 val JAVGURU_CONFIG = ExtSiteConfig(
     kind = ExtSiteKind.GENERIC_DIRECT, siteId = "jav_guru",
     titleMain = "Jav", titleAccent = "Guru", baseUrl = "https://jav.guru",
@@ -250,21 +231,6 @@ val JAVGURU_CONFIG = ExtSiteConfig(
     ),
     useWebViewExtract = false,
     linkRegex = """jav\.guru/(\d+/[^/]+)/""",
-    detailPath = "/{id}/",
-    searchPath = "/?s={q}",
-    pageStyle = "path_page"
-)
-
-val JAVDOCK_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "javdock_com",
-    titleMain = "Jav", titleAccent = "Dock", baseUrl = "https://www.javdock.com",
-    categories = listOf(
-        ExtCategory("全部", "/"),
-        ExtCategory("有码", "/category/censored/"),
-        ExtCategory("无码", "/category/uncensored/")
-    ),
-    useWebViewExtract = true,
-    linkRegex = """javdock\.com/([a-z0-9\-]{4,})/""",
     detailPath = "/{id}/",
     searchPath = "/?s={q}",
     pageStyle = "path_page"
@@ -780,29 +746,6 @@ val AIRAV_CONFIG = ExtSiteConfig(
     pageStyle = "query_page"
 )
 
-val XMOREX_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "xmorex_com",
-    titleMain = "X", titleAccent = "MoreX", baseUrl = "https://cn.xmorex.com", mirrors = listOf("https://xmorex.com"),
-    categories = listOf(ExtCategory("全部", "/")),
-    useWebViewExtract = true,
-    linkRegex = """xmorex\.com/video/([a-f0-9]{8,})""",
-    detailPath = "/video/{id}",
-    searchPath = "/search/{q}",
-    pageStyle = "query_page"
-)
-
-val JAVRATE_CONFIG = ExtSiteConfig(
-    kind = ExtSiteKind.GENERIC_WEB, siteId = "javrate_com",
-    titleMain = "Jav", titleAccent = "Rate", baseUrl = "https://www.javrate.com", mirrors = listOf("https://javrate.com"),
-    categories = listOf(ExtCategory("全部", "/")),
-    useWebViewExtract = true,
-    linkRegex = """javrate\.com/movie/detail/([a-f0-9\-]{8,})\.html""",
-    detailPath = "/movie/detail/{id}.html",
-    searchPath = "/?s={q}",
-    pageStyle = "query_page"
-)
-
-
 /**
  * 无限臀山（wxts，苹果CMS，实测 2026-12-17）：页面为 document.write(atob(...))
  * 混淆，但直连可达且混淆只是 atob+decodeURIComponent 包装（fetchHtml 内解码），
@@ -906,21 +849,26 @@ val LTXLIB_CONFIG = ExtSiteConfig(
 )
 
 private val ALL_EXT_CONFIGS = listOf(
-    JAVDB_CONFIG, APLOVESOON_CONFIG, HOHOJ_CONFIG, MJV_CONFIG, JABLE_CONFIG,
-    JAVGURU_CONFIG, JAVDOCK_CONFIG, JAVMOST_CONFIG, COSPLAYTELE_CONFIG,
+    JAVDB_CONFIG, APLOVESOON_CONFIG, HOHOJ_CONFIG, MJV_CONFIG, JAVGURU_CONFIG, JAVMOST_CONFIG, COSPLAYTELE_CONFIG,
     ROUVOD_CONFIG, SUPJAV_CONFIG, JAVCHU_CONFIG, COSER_CONFIG, WUMAOBI_CONFIG,
     COSPURI_CONFIG, LEGSJAPAN_CONFIG, JAVBUS_CONFIG, KISSJAV_CONFIG,
     KANAV_CONFIG, PORNBEST_CONFIG, HPJAV_CONFIG, JAV777_CONFIG,
     HELLOAVGIRLS_CONFIG, PORNA91_CONFIG, DFJAV_CONFIG, SOMEAV_CONFIG,
-    PORN87_CONFIG, PLAYAV_CONFIG, VJ69_CONFIG, AIRAV_CONFIG, XMOREX_CONFIG,
-    JAVRATE_CONFIG, WUXIANTS_CONFIG, LTXLIB_CONFIG
+    PORN87_CONFIG, PLAYAV_CONFIG, VJ69_CONFIG, AIRAV_CONFIG, WUXIANTS_CONFIG, LTXLIB_CONFIG
+)
+
+/** 已移除站点（2026-12-18 用户要求删 MissAV/Jable/JavDock/JavRate/XMoreX）：
+ * 旧收藏保留出处显示，点按不再回原站解析，改跨源按番号找可播源。 */
+private val REMOVED_FAVORITE_SITES = mapOf(
+    "missav_ws" to "MissAV", "jable_tv" to "Jable", "javdock_com" to "JavDock",
+    "xmorex_com" to "XMoreX", "javrate_com" to "JavRate"
 )
 
 /** 收藏出处：按收藏 ID 的站点前缀还原站名（无前缀为 123AV 主站）。 */
 fun favoriteSourceName(videoId: String): String {
     val prefix = videoId.substringBefore(":", "")
     if (prefix.isBlank() || prefix == videoId) return "123AV"
-    if (prefix == "missav_ws") return "MissAV"
+    REMOVED_FAVORITE_SITES[prefix]?.let { return "$it（已移除）" }
     return ALL_EXT_CONFIGS.firstOrNull { it.siteId == prefix }
         ?.let { it.titleMain + it.titleAccent } ?: prefix
 }
@@ -940,8 +888,16 @@ data class FavoritePlayback(
  * 本站无流再跨源找同番号，最后才返回 null。
  */
 suspend fun resolveFavoritePlayback(context: Context, video: Video): FavoritePlayback? {
-    if (video.id.startsWith("missav_ws:")) return resolveMissAvFavorite(context, video)
     val prefix = video.id.substringBefore(":", "")
+    if (prefix in REMOVED_FAVORITE_SITES) {
+        // 已移除站点的旧收藏：不回原站，按标题番号跨源找可播源；找不到返回 null，
+        // 播放页显示失败提示，不崩溃。MissAV 收藏 ID 本身即番号。
+        val code = extractCode(video.title)
+            ?: video.id.substringAfter(":", "").takeIf { prefix == "missav_ws" && it.isNotBlank() }
+            ?: return null
+        val found = withContext(Dispatchers.IO) { crossSourceStream(code, prefix) }
+        return found?.let { FavoritePlayback(it.second, it.third, null) }
+    }
     val config = ALL_EXT_CONFIGS.firstOrNull { it.siteId == prefix } ?: return null
     val rawId = video.id.removePrefix("${config.siteId}:")
     if (rawId.isBlank()) return null
@@ -1091,6 +1047,12 @@ private suspend fun resolveFavoriteViaWebView(
 private const val EXT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+/** 与真机 WebView 内核对齐的 UA（原 MissAV 页函数，删站后迁至此供设置页登录 WebView 用）。 */
+internal fun alignedWebViewUa(context: Context): String =
+    runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrNull()
+        ?.replace("; wv", "")?.replace("Version/4.0 ", "")
+        ?.takeIf { it.isNotBlank() } ?: EXT_UA
 
 private fun extListUrl(config: ExtSiteConfig, category: ExtCategory, keyword: String?, page: Int): String {
     val enc = keyword?.let { URLEncoder.encode(it, "UTF-8") }
@@ -2766,7 +2728,7 @@ private fun genericListJs(config: ExtSiteConfig): String {
     '国产AV':1,'AV女優':1,'AV女优':1,'A片廠商':1,'A片厂商':1,'分類找片':1,
     '分类找片':1,'最多人看':1,'中文字幕':1,'無碼破解':1,'无码破解':1,
     '有碼A片':1,'有码A片':1};
-  var isJavRate=${if (config.siteId == "javrate_com") "true" else "false"};
+  var isJavRate=false;
   for(var k=0;k<navLinks.length;k++){
     var na=navLinks[k], nhref=na.href||'', nname=(na.innerText||'').replace(/\s+/g,' ').trim();
     if(nname.length<2||nname.length>16) continue;
@@ -3611,8 +3573,6 @@ fun ExternalSiteScreen(config: ExtSiteConfig) {
                         config.kind == ExtSiteKind.JAVDB && count >= 20 && elapsed >= 500 -> true
                         config.kind == ExtSiteKind.JAVDB && count >= 12 && stablePolls >= 1 && elapsed >= 900 -> true
                         // JavDock 每页约 12 条：满页即接受，不等稳定轮次（卡验证提速）
-                        config.siteId == "javdock_com" && count >= 12 -> true
-                        config.siteId == "javdock_com" && count >= 8 &&
                             stablePolls >= 1 -> true
                         // LTX 封面懒加载：封面率够才接受，避免整页空白封面
                         // （真机第 3 页全空白）；等不到封面 4 秒后先出列表，

@@ -1721,7 +1721,7 @@ private fun AppLogSection() {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(text = "运行日志（可导出）", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "记录站点加载/验证过程（如 MissAV 卡验证）。加载失败后导出日志发回，可定位卡在哪一步。",
+                text = "记录站点加载/验证过程（如验证站卡验证）。加载失败后导出日志发回，可定位卡在哪一步。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

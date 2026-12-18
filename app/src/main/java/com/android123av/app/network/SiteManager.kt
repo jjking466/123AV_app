@@ -35,13 +35,7 @@ object SiteManager {
             description = "主站点",
             isDefault = true
         ),
-        VideoSite(
-            id = "missav_ws",
-            name = "MissAV",
-            baseUrl = "https://missav.ws",
-            description = "MissAV（原生玻璃）"
-        ),
-        VideoSite(
+                VideoSite(
             id = "javdb_com",
             name = "JavDB",
             baseUrl = "https://javdb.com",
@@ -69,28 +63,14 @@ object SiteManager {
             description = "MJV（原生玻璃）",
             testPath = "/"
         ),
-        VideoSite(
-            id = "jable_tv",
-            name = "Jable",
-            baseUrl = "https://jable.tv",
-            description = "Jable（原生玻璃）",
-            testPath = "/"
-        ),
-        VideoSite(
+                VideoSite(
             id = "jav_guru",
             name = "JavGuru",
             baseUrl = "https://jav.guru",
             description = "JavGuru（原生玻璃）",
             testPath = "/"
         ),
-        VideoSite(
-            id = "javdock_com",
-            name = "JavDock",
-            baseUrl = "https://www.javdock.com",
-            description = "JavDock（原生玻璃）",
-            testPath = "/"
-        ),
-        VideoSite(
+                VideoSite(
             id = "javmost_ws",
             name = "JavMost",
             baseUrl = "https://www.javmost.ws",
@@ -200,15 +180,7 @@ object SiteManager {
             id = "airav_io", name = "AirAV", baseUrl = "https://airav.io",
             description = "AirAV（原生玻璃）", testPath = "/"
         ),
-        VideoSite(
-            id = "xmorex_com", name = "XMoreX", baseUrl = "https://cn.xmorex.com",
-            description = "XMoreX（原生玻璃）", testPath = "/"
-        ),
-        VideoSite(
-            id = "javrate_com", name = "JavRate", baseUrl = "https://www.javrate.com",
-            description = "JavRate（原生玻璃）", testPath = "/"
-        ),
-        VideoSite(
+                        VideoSite(
             id = "wuxiants_com", name = "无限臀山", baseUrl = "https://wxts.wuxiants564.com",
             description = "无限臀山（原生玻璃）", testPath = "/"
         ),
@@ -216,6 +188,8 @@ object SiteManager {
             id = "ltxlib_dpdns", name = "Jasna-LTX", baseUrl = "https://ltxlib.dpdns.org",
             description = "Jasna-LTX 资源库（原生玻璃）", testPath = "/"
         )
+        // MissAV/Jable/JavDock/JavRate/XMoreX 已于 2026-12-18 按用户要求移除（36→31 站），
+        // 已保存旧站点 ID 的用户经 loadSelectedSite 回退到默认站。
         // 1av.to 已变为迁移公告页（无视频列表），2026-12 移除；
         // 已保存旧站点 ID 的用户经 loadSelectedSite 回退到默认站。
     )
@@ -300,8 +274,6 @@ object SiteManager {
         if (!current.add(siteId)) current.remove(siteId)
         sharedPreferences?.edit()?.putString("site_hidden_ids", current.joinToString(","))?.apply()
     }
-
-    fun isMissAv(): Boolean = _selectedSite.value.id == "missav_ws"
 
     fun getCurrentSiteName(): String {
         return _selectedSite.value.name
