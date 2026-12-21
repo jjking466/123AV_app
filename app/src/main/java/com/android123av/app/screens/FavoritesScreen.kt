@@ -105,7 +105,7 @@ private fun Modifier.breathingRedBorder(): Modifier {
  * 显示同步数量，点进文件夹看已收藏视频。
  */
 @Composable
-private fun JavDbFolderCard(count: Int, onClick: () -> Unit) {
+private fun JavDbFolderCard(folderTitle: String, count: Int, onClick: () -> Unit) {
     val context = LocalContext.current
     Box(modifier = Modifier.breathingRedBorder()) {
         Column(
@@ -152,7 +152,7 @@ private fun JavDbFolderCard(count: Int, onClick: () -> Unit) {
             }
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = "JavDB 收藏",
+                    text = folderTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -226,14 +226,17 @@ fun FavoritesScreen(
     val javDbSyncedIds = remember(username, favoritesVersion) {
         LocalFavoritesManager.javDbSyncedIds()
     }
+    val javDbGroups = remember(username, favoritesVersion) {
+        LocalFavoritesManager.javDbGrouped()
+    }
     val javDbVideos = favoriteVideos.filter { it.id in javDbSyncedIds }
     val localVideos = favoriteVideos.filter { it.id !in javDbSyncedIds }
-    var showJavDbFolder by remember { mutableStateOf(false) }
-    // 文件夹内删空后自动退回收藏页
-    LaunchedEffect(javDbVideos.isEmpty()) {
-        if (javDbVideos.isEmpty()) showJavDbFolder = false
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    val showJavDbFolder = openFolder != null
+    LaunchedEffect(openFolder, javDbGroups) {
+        if (openFolder != null && javDbGroups[openFolder].isNullOrEmpty()) openFolder = null
     }
-    BackHandler(enabled = showJavDbFolder) { showJavDbFolder = false }
+    BackHandler(enabled = showJavDbFolder) { openFolder = null }
 
     Scaffold(
         modifier = modifier,
@@ -242,18 +245,18 @@ fun FavoritesScreen(
             TopAppBar(
                 navigationIcon = {
                     if (showJavDbFolder) {
-                        IconButton(onClick = { showJavDbFolder = false }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "返回收藏")
+                        IconButton(onClick = { openFolder = null }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "返回清单")
                         }
                     }
                 },
                 title = {
                     Column {
-                        Text(if (showJavDbFolder) "JavDB 收藏" else "收藏")
+                        Text(if (showJavDbFolder) openFolder ?: "JavDB 清单" else "清单")
                         Text(
-                            if (showJavDbFolder) "同步于 JavDB · ${javDbVideos.size} 部"
+                            if (showJavDbFolder) "同步于 JavDB · ${javDbGroups[openFolder]?.size ?: 0} 部"
                             else if (username != null) "离线账号：$username"
-                            else "访客收藏（未登录）",
+                            else "访客清单（未登录）",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -294,7 +297,7 @@ fun FavoritesScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("登录离线账号", fontWeight = FontWeight.Bold)
                         Text(
-                            "访客收藏会在注册/登录后自动合并到账号",
+                            "访客清单会在注册/登录后自动合并到账号",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -323,13 +326,13 @@ fun FavoritesScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "暂无收藏视频",
+                            "暂无清单视频",
                             style = MaterialTheme.typography.headlineSmall,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            if (username != null) "在视频详情页点爱心即可收藏到本账号"
-                            else "在视频详情页点爱心即可收藏，登录后自动合并",
+                            if (username != null) "在视频详情页点爱心即可加入本账号清单"
+                            else "在视频详情页点爱心即可加入清单，登录后自动合并",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -338,16 +341,19 @@ fun FavoritesScreen(
                     }
                 }
             } else {
-                val shownVideos = if (showJavDbFolder) javDbVideos else localVideos
-                val showFolderCard = !showJavDbFolder && javDbVideos.isNotEmpty()
+                val shownVideos = if (showJavDbFolder)
+                    javDbGroups[openFolder] ?: emptyList() else localVideos
+                val showFolderCard = !showJavDbFolder && javDbGroups.isNotEmpty()
                 if (viewMode == ViewMode.LIST) {
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         if (showFolderCard) {
-                            item(key = "javdb_folder") {
-                                JavDbFolderCard(javDbVideos.size) { showJavDbFolder = true }
+                            javDbGroups.forEach { (name, videos) ->
+                                item(key = "javdb_folder_$name") {
+                                    JavDbFolderCard(name, videos.size) { openFolder = name }
+                                }
                             }
                         }
                         items(shownVideos, key = { it.id }) { video ->
@@ -362,8 +368,10 @@ fun FavoritesScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (showFolderCard) {
-                            item(key = "javdb_folder") {
-                                JavDbFolderCard(javDbVideos.size) { showJavDbFolder = true }
+                            javDbGroups.forEach { (name, videos) ->
+                                item(key = "javdb_folder_$name") {
+                                    JavDbFolderCard(name, videos.size) { openFolder = name }
+                                }
                             }
                         }
                         items(shownVideos, key = { it.id }) { video ->

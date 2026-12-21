@@ -15,7 +15,7 @@ enum class AppDestinations(
 ) {
     HOME("首页", Icons.Default.Home),
     SEARCH("其他", Icons.Default.Menu),
-    FAVORITES("收藏", Icons.Default.Favorite),
+    FAVORITES("清单", Icons.Default.Favorite),
     PROFILE("我的", Icons.Default.AccountBox),
     VIDEO_PLAYER("视频播放", Icons.Default.PlayArrow),
     LOGIN("登录", Icons.Default.AccountBox),

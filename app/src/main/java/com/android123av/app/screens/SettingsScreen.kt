@@ -1290,16 +1290,20 @@ private fun JavDbAccountSection() {
             return
         }.also { syncWebViewRef[0] = it }
         syncing = true
-        status = "正在同步 JavDB 官方收藏…"
+        status = "正在同步 JavDB 清单…"
         scope.launch {
             // v1.3.5：优先原生 API 同步想看/看过，失败再走网页兜底
             if (JavDbApi.hasToken(context)) {
                 try {
-                    val apiFound = JavDbApi.syncFavorites(context)
-                    if (apiFound.isNotEmpty()) {
-                        val added = LocalFavoritesManager.addAll(apiFound)
+                    val apiGroups = JavDbApi.syncFavorites(context)
+                    val apiTotal = apiGroups.sumOf { it.second.size }
+                    if (apiTotal > 0) {
+                        var added = 0
+                        apiGroups.forEach { (name, videos) ->
+                            added += LocalFavoritesManager.addAll(videos, name)
+                        }
                         syncing = false
-                        status = "已同步官方收藏 ${apiFound.size} 条，新增 $added 条到本地收藏"
+                        status = "已同步 JavDB 清单 ${apiGroups.size} 个共 $apiTotal 条，新增 $added 条到清单"
                         Toast.makeText(context, status, Toast.LENGTH_LONG).show()
                         return@launch
                     }
@@ -1350,11 +1354,11 @@ private fun JavDbAccountSection() {
             }
             syncing = false
             if (found.isEmpty()) {
-                status = "未同步到收藏：请先登录 JavDB 官方账号，或官方收藏为空"
+                status = "未同步到清单：请先登录 JavDB 官方账号，或清单为空"
                 Toast.makeText(context, status, Toast.LENGTH_LONG).show()
             } else {
                 val added = LocalFavoritesManager.addAll(found)
-                status = "已同步官方收藏 ${found.size} 条，新增 $added 条到本地收藏"
+                status = "已同步官方清单 ${found.size} 条，新增 $added 条到清单"
                 Toast.makeText(context, status, Toast.LENGTH_LONG).show()
             }
         }

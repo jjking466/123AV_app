@@ -333,67 +333,112 @@ object JavDbApi {
         }
     }
 
-    /**
-     * 同步官方收藏：API 的想看 + 看过列表（review_movies），分页聚合去重。
-     * 条目 id 优先用番号 number/code，标题/封面取 API 字段。
-     */
-    suspend fun syncFavorites(context: Context): List<Video> = withContext(Dispatchers.IO) {
-        val out = mutableListOf<Video>()
-        val seen = mutableSetOf<String>()
-        for (status in listOf("want_watch", "watched")) {
-            var page = 1
-            while (page <= 50) {
-                val data = request(
-                    context, "GET", "/api/v2/users/review_movies",
-                    mapOf("status" to status, "page" to page.toString())
-                )
-                val movies: JSONArray = data.optJSONArray("movies") ?: JSONArray()
-                if (movies.length() == 0) break
-                for (i in 0 until movies.length()) {
-                    val m = movies.optJSONObject(i) ?: continue
-                    val code = m.optString("number").ifBlank { m.optString("code") }
-                        .ifBlank { m.optString("id") }
-                    if (code.isBlank() || !seen.add(code)) continue
-                    if (out.isEmpty()) {
-                        // 只记字段名不记值，定位封面/时长字段真实命名
-                        AppLog.info("JavDB", "同步条目字段 " + m.keys().asSequence().joinToString(","))
-                    }
-                    // API 时长多为分钟数（纯数字），格式化为 m:ss，避免徽标只显示孤立数字
-                    val rawDuration = m.optString("duration").trim()
-                    val minutes = rawDuration.toIntOrNull()
-                    val duration = when {
-                        minutes == null -> rawDuration
-                        minutes <= 0 -> ""
-                        minutes >= 60 -> "%d:%02d:00".format(minutes / 60, minutes % 60)
-                        else -> "%d:00".format(minutes)
-                    }
-                    val cover = listOf(
-                        "cover_url", "cover", "thumb_url", "thumbnail_url",
-                        "image_url", "poster_url", "thumb", "image", "poster"
-                    ).firstNotNullOfOrNull { key ->
-                        m.optString(key).takeIf { it.isNotBlank() }
-                    }?.let { url ->
-                        when {
-                            url.startsWith("//") -> "https:$url"
-                            url.startsWith("/") -> "https://javdb.com$url"
-                            else -> url
-                        }
-                    }
-                    out.add(
-                        Video(
-                            id = "javdb_com:$code",
-                            title = m.optString("title").ifBlank { code },
-                            duration = duration,
-                            thumbnailUrl = cover
-                        )
-                    )
-                }
-                page++
+    /** 解析单个影片对象（兼容嵌套 movie 对象与多种封面字段名）。 */
+    private fun parseMovie(raw: org.json.JSONObject): Video? {
+        val m = raw.optJSONObject("movie") ?: raw
+        val code = m.optString("number").ifBlank { m.optString("code") }
+            .ifBlank { raw.optString("number") }.ifBlank { m.optString("id") }
+        if (code.isBlank()) return null
+        val rawDuration = m.optString("duration").trim()
+        val minutes = rawDuration.toIntOrNull()
+        val duration = when {
+            minutes == null -> rawDuration
+            minutes <= 0 -> ""
+            minutes >= 60 -> "%d:%02d:00".format(minutes / 60, minutes % 60)
+            else -> "%d:00".format(minutes)
+        }
+        val cover = listOf(
+            "cover_url", "cover", "cover_image_url", "small_cover_url",
+            "thumb_url", "thumbnail_url", "image_url", "poster_url",
+            "thumb", "image", "poster", "cover_image", "thumbnail"
+        ).firstNotNullOfOrNull { key ->
+            m.optString(key).takeIf { it.isNotBlank() }
+                ?: raw.optString(key).takeIf { it.isNotBlank() }
+        }?.let { url ->
+            when {
+                url.startsWith("//") -> "https:$url"
+                url.startsWith("/") -> "https://javdb.com$url"
+                else -> url
             }
         }
-        AppLog.info("JavDB", "API 同步官方收藏 ${out.size} 条")
-        out
+        return Video(
+            id = "javdb_com:$code",
+            title = m.optString("title").ifBlank { code },
+            duration = duration,
+            thumbnailUrl = cover
+        )
     }
+
+    private fun moviesOf(data: org.json.JSONObject): org.json.JSONArray =
+        data.optJSONArray("movies") ?: data.optJSONArray("list_movies")
+            ?: data.optJSONArray("items") ?: data.optJSONObject("list")
+                ?.optJSONArray("movies") ?: org.json.JSONArray()
+
+    /**
+     * 同步官方清单：想看 + 看过（review_movies）+ 用户清单（/api/v1/lists，
+     * 如 Love爱），按清单名分组返回，清单页每组一个文件夹。
+     */
+    suspend fun syncFavorites(context: Context): List<Pair<String, List<Video>>> =
+        withContext(Dispatchers.IO) {
+            val groups = mutableListOf<Pair<String, List<Video>>>()
+            for ((status, label) in listOf("want_watch" to "想看", "watched" to "看过")) {
+                val out = mutableListOf<Video>(); val seen = mutableSetOf<String>()
+                var page = 1
+                while (page <= 50) {
+                    val data = request(context, "GET", "/api/v2/users/review_movies",
+                        mapOf("status" to status, "page" to page.toString()))
+                    val movies = moviesOf(data)
+                    if (movies.length() == 0) break
+                    for (i in 0 until movies.length()) {
+                        val v = movies.optJSONObject(i)?.let { parseMovie(it) } ?: continue
+                        if (seen.add(v.id)) out.add(v)
+                    }
+                    page++
+                }
+                if (out.isNotEmpty()) groups.add(label to out)
+            }
+            // 用户清单
+            try {
+                var page = 1
+                while (page <= 20) {
+                    val data = request(context, "GET", "/api/v1/lists",
+                        mapOf("page" to page.toString(), "limit" to "50",
+                            "sort_by" to "creation_time"))
+                    val lists = data.optJSONArray("lists") ?: data.optJSONArray("items")
+                        ?: org.json.JSONArray()
+                    if (lists.length() == 0) break
+                    for (i in 0 until lists.length()) {
+                        val l = lists.optJSONObject(i) ?: continue
+                        val listId = l.optString("id")
+                        if (listId.isBlank()) continue
+                        val name = l.optString("name").ifBlank { "JavDB 清单" }
+                        val out = mutableListOf<Video>(); val seen = mutableSetOf<String>()
+                        var lp = 1
+                        while (lp <= 50) {
+                            val detail = request(context, "GET", "/api/v1/lists/$listId",
+                                mapOf("page" to lp.toString(), "limit" to "50"))
+                            val movies = moviesOf(detail)
+                            if (movies.length() == 0) break
+                            var addedPage = 0
+                            for (j in 0 until movies.length()) {
+                                val v = movies.optJSONObject(j)?.let { parseMovie(it) } ?: continue
+                                if (seen.add(v.id)) { out.add(v); addedPage++ }
+                            }
+                            if (addedPage == 0) break
+                            lp++
+                        }
+                        AppLog.info("JavDB", "清单同步 $name ${out.size} 条")
+                        if (out.isNotEmpty()) groups.add(name to out)
+                    }
+                    page++
+                }
+            } catch (e: Exception) {
+                AppLog.warn("JavDB", "用户清单同步失败 err=${e.message}")
+            }
+            AppLog.info("JavDB", "API 同步清单 " +
+                groups.joinToString { "${it.first}=${it.second.size}" })
+            groups
+        }
 
     fun logout(context: Context) {
         clearToken(context)

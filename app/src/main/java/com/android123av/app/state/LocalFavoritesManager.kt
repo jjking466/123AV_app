@@ -47,6 +47,11 @@ object LocalFavoritesManager {
     fun javDbSyncedIds(): Set<String> =
         loadEntries(currentKey()).filter { it.second }.map { it.first.id }.toSet()
 
+    /** JavDB 同步条目按清单名分组（想看/看过/用户清单如 Love爱），清单页每组一个文件夹。 */
+    fun javDbGrouped(): Map<String, List<Video>> =
+        loadEntries(currentKey()).filter { it.second }
+            .groupBy({ it.third.ifBlank { "JavDB 清单" } }, { it.first })
+
     fun isFavorite(videoId: String): Boolean = load(currentKey()).any { it.id == videoId }
 
     /** 手动收藏（非 JavDB 同步）的 ID，保存时显式写 javdbSync=false。 */
@@ -90,7 +95,7 @@ object LocalFavoritesManager {
     /** 批量合并收藏（JavDB 官方收藏同步），返回新增条数。
      *  同步条目标记 javdbSync（收藏页进 JavDB 文件夹）；已存在的条目
      *  回填缺失的封面/时长/标题并补标记，修旧同步封面灰块。 */
-    fun addAll(videos: List<Video>): Int {
+    fun addAll(videos: List<Video>, listName: String = ""): Int {
         val key = currentKey()
         val entries = loadEntries(key).toMutableList()
         val indexById = entries.mapIndexed { i, e -> e.first.id to i }.toMap().toMutableMap()
@@ -103,19 +108,19 @@ object LocalFavoritesManager {
             if (idx == null) {
                 indexById[v.id] = entries.size
                 entries.add(
-                    Video(id = v.id, title = v.title, duration = v.duration, thumbnailUrl = v.thumbnailUrl) to true
+                    Triple(Video(id = v.id, title = v.title, duration = v.duration, thumbnailUrl = v.thumbnailUrl), true, listName)
                 )
                 added++
                 changed = true
             } else {
-                val (old, wasSynced) = entries[idx]
+                val (old, wasSynced, oldList) = entries[idx]
                 val merged = old.copy(
                     title = old.title.ifBlank { v.title },
                     duration = old.duration.ifBlank { v.duration },
                     thumbnailUrl = old.thumbnailUrl?.takeIf { it.isNotBlank() } ?: v.thumbnailUrl
                 )
-                if (merged != old || !wasSynced) {
-                    entries[idx] = merged to true
+                if (merged != old || !wasSynced || (listName.isNotBlank() && oldList != listName)) {
+                    entries[idx] = Triple(merged, true, listName.ifBlank { oldList })
                     changed = true
                 }
             }
@@ -157,7 +162,7 @@ object LocalFavoritesManager {
     private fun load(key: String): List<Video> = loadEntries(key).map { it.first }
 
     /** 条目 + 是否 JavDB 同步收藏。 */
-    private fun loadEntries(key: String): List<Pair<Video, Boolean>> {
+    private fun loadEntries(key: String): List<Triple<Video, Boolean, String>> {
         val raw = prefs?.getString(key, null) ?: return emptyList()
         return try {
             val array = JSONArray(raw)
@@ -172,7 +177,7 @@ object LocalFavoritesManager {
                 if (video.id.isBlank()) return@mapNotNull null
                 val synced = if (item.has("javdbSync")) item.optBoolean("javdbSync")
                     else video.id.startsWith("javdb_com:")
-                video to synced
+                Triple(video, synced, item.optString("javdbList"))
             }
         } catch (e: Exception) {
             emptyList()
@@ -181,25 +186,27 @@ object LocalFavoritesManager {
 
     private fun save(key: String, videos: List<Video>) {
         // 保留已有条目的同步标记；手动收藏显式非同步；其余按旧规则推断
-        val oldSynced = loadEntries(key).associate { it.first.id to it.second }
+        val oldEntries = loadEntries(key).associateBy { it.first.id }
         saveEntries(key, videos.map { v ->
-            v to when {
+            val old = oldEntries[v.id]
+            Triple(v, when {
                 v.id in manualIds -> false
-                oldSynced.containsKey(v.id) -> oldSynced.getValue(v.id)
+                old != null -> old.second
                 else -> v.id.startsWith("javdb_com:")
-            }
+            }, old?.third ?: "")
         })
     }
 
-    private fun saveEntries(key: String, entries: List<Pair<Video, Boolean>>) {
+    private fun saveEntries(key: String, entries: List<Triple<Video, Boolean, String>>) {
         val array = JSONArray()
-        entries.forEach { (video, synced) ->
+        entries.forEach { (video, synced, listName) ->
             array.put(JSONObject().apply {
                 put("id", video.id)
                 put("title", video.title)
                 put("duration", video.duration)
                 put("thumbnailUrl", video.thumbnailUrl ?: "")
                 put("javdbSync", synced)
+                put("javdbList", listName)
                 put("addedAt", System.currentTimeMillis())
             })
         }
